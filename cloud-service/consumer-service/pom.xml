@@ -23,6 +23,11 @@
             <artifactId>user-api</artifactId>
         </dependency>
         <!-- Kafka 消费（由 cloud-service 父 pom 已带入 common-kafka / spring-kafka） -->
+        <!-- 暴露 Prometheus 指标端点 /actuator/prometheus -->
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-registry-prometheus</artifactId>
+        </dependency>
     </dependencies>
 
     <build>

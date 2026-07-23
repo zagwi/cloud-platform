@@ -38,7 +38,12 @@ cloud-platform
 │   └── consumer-service :8083   纯消费端（订阅 Kafka 主/死信 Topic，内存累计统计，无数据库）
 ├── cloud-job       :8084        定时任务服务（@Scheduled + Feign）
 └── deploy
-    ├── docker/Dockerfile        通用镜像（ARG JAR_FILE）
+    ├── docker/
+    │   ├── Dockerfile           通用镜像（ARG JAR_FILE）
+    │   ├── build.sh             一键打包 + 构建 5 个业务镜像（供镜像模式 / K8s）
+    │   ├── middleware/          start-middleware.sh + docker-compose.yml（MySQL/Kafka/Nacos/Redis/Zipkin）
+    │   ├── services/            start-services.sh + docker-compose.yml（业务服务，双模式）
+    │   └── observability/       start-observability.sh + docker-compose.yml（Prometheus/Grafana/Loki/Promtail）
     └── kubernetes/*.yaml        K8s 清单（中间件 + 业务服务）
 ```
 
@@ -104,7 +109,7 @@ mvn clean package -pl cloud-service/user-service -am -DskipTests
 mvn clean package -pl cloud-gateway -am -DskipTests
 ```
 
-> 构建要求 JDK 17（`run-services.sh` 已 `export JAVA_HOME=/usr/lib/jvm/java-17-openjdk`；手动跑若误用 JDK 21+，Lombok 会触发 `TypeTag.UNKNOWN` 编译失败）。
+> 构建要求 JDK 17（`start-services.sh` 已 `export JAVA_HOME=/usr/lib/jvm/java-17-openjdk`；手动跑若误用 JDK 21+，Lombok 会触发 `TypeTag.UNKNOWN` 编译失败，实测系统默认 JDK 26 即报 `com.sun.tools.javac.code.TypeTag :: UNKNOWN`）。
 >
 > 链路追踪依赖封装在 `common-tracing`（Micrometer Tracing 的 Brave 桥接 + `io.zipkin.brave:brave` + `zipkin-reporter-brave` + `context-propagation`）。bridge 将 brave 标为 optional、reporter 将其标为 provided，均不向业务服务传递，故 `common-tracing` 已显式以 compile 声明这些依赖确保打进运行 jar。各服务 `application.yml` 已开全量采样（`management.tracing.sampling.probability=1.0`）并指向 `http://localhost:9411/api/v2/spans`。
 
@@ -120,7 +125,7 @@ mvn clean package -pl cloud-gateway -am -DskipTests
 
 > Nacos 3.x 把控制台端口从 API 端口(8848)拆出，默认跑在容器内 8080，compose 已映射为宿主机 `8849`；浏览器访问 **http://localhost:8849/** 看服务列表/实例健康，而非 `8848/nacos/`（后者只会提示控制台在 8080）。
 
-> 也可一键启动中间件：`bash deploy/docker/middleware/start-middleware.sh`（含 Redis），再用 `bash deploy/docker/middleware/run-services.sh` 完成构建/启动/端到端验证（含 Redis 缓存检查）。
+> 也可一键启动中间件：`bash deploy/docker/middleware/start-middleware.sh`（含 Redis），再用 `bash deploy/docker/services/start-services.sh` 完成构建/启动/端到端验证（含 Redis 缓存检查）。
 
 ```bash
 java -jar cloud-gateway/target/cloud-gateway.jar
@@ -171,7 +176,7 @@ docker start cloud-user-service
 
 ```bash
 # 一键脚本自带 [7] 链路验证：创建订单后查询 Zipkin 已注册服务与 gateway 最近 trace
-bash deploy/docker/middleware/run-services.sh
+bash deploy/docker/services/start-services.sh
 
 # 手动查 Zipkin 已注册的服务名
 curl -s http://localhost:9411/api/v2/services
@@ -231,9 +236,14 @@ curl http://localhost:8082/order/1
 
 ## 6. 镜像构建与 K8s 部署
 
+业务服务支持**两种运行形态**：① 宿主机直接 `java -jar`（进程模式）；② 打包成 Docker 镜像后以容器运行（镜像模式）。两种方式共用同一份代码与配置，镜像由通用 `Dockerfile`（`ARG JAR_FILE` 指定产物）构建。
+
 ```bash
-# 一键打包 + 构建镜像
+# 一键打包 + 构建全部业务镜像 (5 个: cloud-gateway / user-service / order-service / consumer-service / cloud-job)
 ./build.sh
+# 等价于逐模块: docker build -f deploy/docker/Dockerfile \
+#   --build-arg JAR_FILE=cloud-service/user-service/target/user-service.jar \
+#   -t cloud/user-service:1.0.0 .
 
 # 部署（先中间件后业务）
 kubectl apply -f deploy/kubernetes/00-namespace.yaml
@@ -248,6 +258,8 @@ kubectl apply -f deploy/kubernetes/10-gateway.yaml \
 curl http://<node-ip>:30080/api/user/1
 ```
 
+> 镜像模式下 `services/start-services.sh` 会先用 `build.sh` 构建镜像，再以 `docker compose -f deploy/docker/services/docker-compose.yml up -d` 启动各容器（`network_mode: host` 使其通过 `localhost` 连通已在宿主发布端口的中间件，与应用配置默认的 `127.0.0.1` 一致，无需改动任何配置）。
+
 ## 7. 配置中心用法
 
 各服务启动时通过 `spring.config.import: optional:nacos:<服务名>.yaml` 拉取 Nacos 配置。
@@ -256,10 +268,10 @@ curl http://<node-ip>:30080/api/user/1
 ## 8. 生产化建议（已落地 / 待办）
 
 - **安全（已落地网关 JWT）**：`cloud-gateway` 新增 `AuthGlobalFilter` 全局鉴权过滤器（HS256），默认 `gateway.security.enabled=false` 关闭以保持演示可用；生产置 `true` 并指定强密钥 `gateway.security.secret`，建议认证服务签发、网关只验签（RS256）。Nacos 鉴权当前仍关闭（`NACOS_AUTH_ENABLE=false`），生产务必开启。
-- **指标 + 看板（已落地 Prometheus）**：各服务引入 `micrometer-registry-prometheus`，暴露 `/actuator/prometheus`；配套 `deploy/docker/observability` 提供 Prometheus(9090) + Grafana(3000)，`prometheus.yml` 已配 5 个服务抓取目标。Grafana 数据源（Prometheus/Loki）已 provisioning。
-- **集中日志（已提供 Loki/Promtail）**：`observability` 栈含 Loki(3100) + Promtail，Promtail 读取宿主机 `/tmp/*-service.log` 推送到 Loki，Grafana 中切换 Loki 数据源即可检索。
+- **指标 + 看板（已落地并实际拉起）**：各服务引入 `micrometer-registry-prometheus`（user/order/consumer 三服务已在各自 pom 显式声明——父 `cloud-service` pom 的 `<dependencies>` 不被子模块继承）；暴露 `/actuator/prometheus`。配套 `deploy/docker/observability` 以 **host 网络模式**提供 Prometheus(9090)+Grafana(3000)+Loki(3100)+Promtail，已实测 9 个实例（gateway + user×3 + order×3 + consumer + job）抓取目标全部 `up`。Grafana 数据源（Prometheus/Loki，均 `localhost`）与 JVM/HTTP 概览看板已 provisioning。
+- **集中日志（已实际拉起 Loki/Promtail）**：`observability` 栈含 Loki(3100) + Promtail，Promtail 挂载宿主 `/tmp` 并采集 `/tmp/*.log`（如 `user-service-8081.log`、`cloud-gateway.log`、`order-service-8088.log` 等）推送到 Loki；Grafana 切 Loki 数据源查 `{job="cloud-platform"}` 即可检索，已实测 `query_range` 返回真实业务日志。
 - **链路追踪存储（建议）**：本地 Zipkin 用内存存储（演示级），生产建议 `STORAGE_TYPE=elasticsearch` 并独立部署。
-- **熔断限流（已引入 Sentinel）**：各服务引入 `spring-cloud-starter-alibaba-sentinel`，启动 `observability` 中的 Sentinel Dashboard(8858) 后可视化配置规则；与既有 Resilience4j（Feign/网关）互补。
+- **熔断限流（Sentinel 依赖已引入，Dashboard 未实际拉起）**：各服务引入 `spring-cloud-starter-alibaba-sentinel`；`observability` 栈的 `sentinel-dashboard` 已声明（镜像 `bladex/sentinel-dashboard:1.8.6`），但本地未拉取、未实际运行，需 `docker pull bladex/sentinel-dashboard:1.8.6` 后再 `docker compose up -d sentinel-dashboard`，并在服务配 `spring.cloud.sentinel.transport.dashboard=127.0.0.1:8858` 方可可视化配规则；与既有 Resilience4j（Feign/网关）互补。
 - **Kafka 幂等（已落地）**：`user-service` 消费 `order-created` 时按 `orderNo` 用 Redis `setIfAbsent` 去重，避免重试/重平衡导致 `order_count` 重复累加。Kafka 生产端已开 `enable.idempotence=true`、消费端 `ack-mode=record` + 死信队列。
 - **优雅上下线（已落地）**：所有服务 `server.shutdown=graceful` + `spring.lifecycle.timeout-per-shutdown-phase=30s`，滚动发布/K8s preStop 时不再接收新请求、等待在途请求完成。
 - **API 文档（已落地 SpringDoc）**：各服务引入 SpringDoc，直访各服务 `/swagger-ui.html`（如 `http://localhost:8081/swagger-ui.html`）；经网关发现路由也可直达各服务 docs（如 `http://localhost:8080/user-service/v3/api-docs`）。
@@ -274,19 +286,69 @@ curl http://<node-ip>:30080/api/user/1
 | 能力 | 代码位置 | 启用方式 |
 |---|---|---|
 | 网关 JWT 鉴权 | `cloud-gateway/.../security/AuthGlobalFilter` + `JwtUtil` | `gateway.security.enabled=true`（yml/env），并提供 `gateway.security.secret` |
-| Prometheus 指标 | 各服务 `micrometer-registry-prometheus` + `/actuator/prometheus` | 启动 observability 栈：`cd deploy/docker/observability && docker compose up -d`；访问 `http://localhost:9090` |
+| Prometheus 指标 | 各服务 `micrometer-registry-prometheus` + `/actuator/prometheus`（服务须用 **JDK17** 构建，默认 JDK26 编译报错） | 启动 observability 栈：`cd deploy/docker/observability && docker compose up -d prometheus grafana loki promtail`（host 网络模式，不含未拉取的 Sentinel）；访问 `http://localhost:9090` 看 targets 全 `up` |
 | Grafana 看板 | observability 栈 | `http://localhost:3000`（admin/admin） |
 | SpringDoc 文档 | 各服务 `springdoc-openapi-*` | 各服务 `/swagger-ui.html`（如 `http://localhost:8081/swagger-ui.html`）；网关发现路由 `http://localhost:8080/user-service/v3/api-docs` |
 | Kafka 消费幂等 | `user-service/.../OrderCreatedConsumer` | 默认生效（依赖 Redis） |
 | Sentinel 规则 | `spring-cloud-starter-alibaba-sentinel` | 启动 Sentinel Dashboard(8858) 并配置 `spring.cloud.sentinel.transport.dashboard=127.0.0.1:8858` 后服务自动注册，可视化配流控/降级（未配置则在本地默认规则下运行） |
-| 集中日志 | Loki + Promtail（observability） | 启动后到 Grafana 切 Loki 数据源查 `/tmp/*-service.log` |
+| 集中日志 | Loki + Promtail（observability，host 网络） | 启动后到 Grafana 切 Loki 数据源查 `{job="cloud-platform"}`；Promtail 采集宿主 `/tmp/*.log`（含 `user-service-8081.log`、`cloud-gateway.log` 等） |
 | CICD | `.github/workflows/ci.yml` | 推送到 main/master 触发：JDK17 + `mvn package` + 上传 jar 产物 |
 
+### 一键拉起（命令）
+
+一键拉起**可观测性栈**（`Prometheus/Grafana/Loki/Promtail`，均已实际拉起并验证；三者为指标/看板/日志的完整闭环）。**治理配套**的 `Sentinel Dashboard` 与前四者不同类、也未实际落地——它仅在本 compose 中声明 service、镜像从未拉取，需另行 `docker pull bladex/sentinel-dashboard:1.8.6` 后再 `docker compose up -d sentinel-dashboard` 方可使用。注意：
+
+1. `observability` 栈使用 `network_mode: host`，容器共享宿主网络，可直接回连宿主上的 Java 服务；
+2. Prometheus 镜像标签以本地实际为准（如 `prom/prometheus:main-distroless`）；
+3. 服务须用 **JDK17** 构建（mvn 默认可能指向 JDK26 导致编译失败）。
+
 ```bash
-# 一键拉起可观测性与治理配套（Prometheus/Grafana/Loki/Promtail/Sentinel Dashboard）
-cd deploy/docker/observability && docker compose up -d
+cd deploy/docker/observability && docker compose up -d prometheus grafana loki promtail
 
 # 启用网关鉴权（本地临时，生产写入 Nacos 配置）
 java -jar cloud-gateway.jar --gateway.security.enabled=true --gateway.security.secret=你的强密钥
 ```
+
+## 10. 一键拉起全流程（中间件 + 服务 + 可观测）
+
+启动脚本统一命名为 `start-<组件>.sh`，由 `start-all.sh` 编排。三类组件各一个脚本，紧挨各自栈放置：
+
+| 脚本 | 位置 | 职责 |
+|---|---|---|
+| `start-middleware.sh` | `deploy/docker/middleware/` | 启动 MySQL / Kafka / Nacos / Redis / Zipkin 并执行 `schema.sql` 初始化库表 |
+| `start-services.sh` | `deploy/docker/services/` | 用 **JDK17** 构建并启动 gateway / user / order / consumer / job（每服务 1 实例），随后跑端到端验证（建单、Kafka 事件、Redis 缓存、Zipkin 链路）。支持 `MODE=process`(默认, `java -jar`) 与 `MODE=image`(先 `build.sh` 建镜像再 `docker compose` 起 `services/docker-compose.yml`, host 网络) 两种运行形态 |
+| `start-observability.sh` | `deploy/docker/observability/` | `docker compose up -d prometheus grafana loki promtail`（host 网络，已实测 9 个实例 target 全 `up`、Loki 查到真实日志） |
+| `start-all.sh` | `deploy/docker/` | 依次调用上面三个脚本，一键拉起整套环境 |
+
+```bash
+# 一键拉起全部（中间件 -> 服务 -> 可观测）
+bash deploy/docker/start-all.sh
+
+# 或分阶段单独拉起
+bash deploy/docker/middleware/start-middleware.sh
+bash deploy/docker/services/start-services.sh
+bash deploy/docker/observability/start-observability.sh
+```
+
+> 说明：
+> - 业务服务支持两种运行形态，通过环境变量 `MODE` 切换（对 `start-all.sh` 同样生效，会被透传）：
+>   - `MODE=process`（`services/start-services.sh` 默认）：宿主机 `java -jar`，日志在 `/tmp/<name>.log`；
+>   - `MODE=image`：先 `build.sh` 把 5 个服务打成 `cloud/<name>:$VERSION` 镜像（默认 `1.0.0`），再以 `docker compose -f deploy/docker/services/docker-compose.yml up -d` 启动容器（host 网络），日志用 `docker compose -f deploy/docker/services/docker-compose.yml logs -f`。镜像模式借助 host 网络通过 `localhost` 直连中间件，无需改配置。
+>   - 示例：`MODE=image bash deploy/docker/services/start-services.sh` 或 `MODE=image VERSION=1.1.0 bash deploy/docker/start-all.sh`。
+> - 业务服务默认每服务 **1 实例**；如需 3 实例负载均衡（user 8081/8085/8086、order 8082/8087/8088）：
+>   - 进程模式：在 `start-services.sh` 启动后手动以 `--server.port` 再起副本；
+>   - 镜像模式：`docker run --network host -e JAVA_OPTS="-Dserver.port=8085" --name user-service-2 cloud/user-service:1.0.0` 再起副本，由 Nacos 自动发现。
+> - Prometheus 镜像标签以本地实际为准（如 `prom/prometheus:main-distroless`）。
+> - **Sentinel Dashboard 不在本一键流程内**（治理配套，与前四类不等效）：需另行 `docker pull bladex/sentinel-dashboard:1.8.6` 后 `docker compose up -d sentinel-dashboard`。
+
+拉起后访问入口：
+
+| 组件 | 地址 | 说明 |
+|---|---|---|
+| 网关 | http://localhost:8080 | 业务统一入口 |
+| Nacos 控制台 | http://localhost:8849 | 服务列表 / 实例健康（API 在 8848） |
+| Zipkin | http://localhost:9411 | 链路追踪 UI |
+| Prometheus | http://localhost:9090 | 指标抓取，targets 应全 `up` |
+| Grafana | http://localhost:3000 | 看板（admin/admin，已配 Prometheus/Loki 数据源 + 概览面板） |
+| Loki | http://localhost:3100 | 日志存储（供 Grafana 数据源） |
 

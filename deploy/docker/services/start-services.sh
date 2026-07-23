@@ -1,32 +1,52 @@
 #!/usr/bin/env bash
-# 前提: 中间件已启动 (start-middleware.sh)
-# 构建并后台启动 gateway / user / order / job / consumer-service，并做端到端验证
+# 构建并启动业务服务 (gateway/user/order/consumer/job) 并做端到端验证
+# 前提: 中间件已启动 (middleware/start-middleware.sh)
+# 两种运行模式 (通过环境变量 MODE 切换):
+#   MODE=process (默认) -> 直接 java -jar 在宿主机跑 (日志 /tmp/<name>.log)
+#   MODE=image           -> 先 build.sh 构建镜像, 再以 services/docker-compose.yml 启动容器 (--network host, 日志 docker compose logs)
 # 注: 不启用 set -e，避免某一步(如等待超时/curl 非 2xx)导致端到端验证段被跳过
 export JAVA_HOME=/usr/lib/jvm/java-17-openjdk
 export MYSQL_PORT=3306
 ROOT=/home/zw/projects/java/cloud-platform
+DIR="$(cd "$(dirname "$0")" && pwd)"
+MODE=${MODE:-process}
+VERSION=${VERSION:-1.0.0}
 cd "$ROOT"
+
+# 服务清单: name -> jar 产物路径 (镜像名统一为 cloud/<name>:$VERSION)
+declare -A JARS=(
+  [user-service]="cloud-service/user-service/target/user-service.jar"
+  [order-service]="cloud-service/order-service/target/order-service.jar"
+  [consumer-service]="cloud-service/consumer-service/target/consumer-service.jar"
+  [cloud-gateway]="cloud-gateway/target/cloud-gateway.jar"
+  [cloud-job]="cloud-job/target/cloud-job.jar"
+)
+SERVICES=(user-service order-service consumer-service cloud-gateway cloud-job)
 
 echo "==> 前置检查: Nacos / Kafka / MySQL / Redis 端口"
 for p in 8848 9092 3306 6379; do
-  if ! (exec 3<>/dev/tcp/127.0.0.1/$p) 2>/dev/null; then echo "端口 $p 未监听，请先运行 start-middleware.sh"; exit 1; fi
+  if ! (exec 3<>/dev/tcp/127.0.0.1/$p) 2>/dev/null; then echo "端口 $p 未监听，请先运行 middleware/start-middleware.sh"; exit 1; fi
   exec 3>&- 2>/dev/null
 done
 
-echo "==> 构建 (首次会下载 Maven 依赖)"
-mvn clean package -DskipTests > /tmp/build.log 2>&1 && echo "构建完成" || { echo "构建失败"; tail -25 /tmp/build.log; exit 1; }
+if [ "$MODE" = "image" ]; then
+  echo "==> 镜像模式: 通过 build.sh 打包并构建全部业务镜像 (cloud/<name>:$VERSION)"
+  bash "$ROOT/build.sh"
+  echo "==> 镜像模式: docker compose 启动业务服务 (host 网络, 见 services/docker-compose.yml)"
+  docker compose -f "$DIR/docker-compose.yml" up -d
+else
+  echo "==> 进程模式: Maven 整体打包 (首次会下载依赖)"
+  mvn clean package -DskipTests > /tmp/build.log 2>&1 && echo "构建完成" || { echo "构建失败"; tail -25 /tmp/build.log; exit 1; }
 
-start_svc() {
-  local name=$1 jar=$2
-  setsid nohup "$JAVA_HOME/bin/java" -jar "$jar" > "/tmp/$name.log" 2>&1 &
-  echo "已启动 $name (pid $!) -> 日志 /tmp/$name.log"
-}
-
-start_svc user-service        "$ROOT/cloud-service/user-service/target/user-service.jar"
-start_svc order-service       "$ROOT/cloud-service/order-service/target/order-service.jar"
-start_svc consumer-service    "$ROOT/cloud-service/consumer-service/target/consumer-service.jar"
-start_svc cloud-gateway       "$ROOT/cloud-gateway/target/cloud-gateway.jar"
-start_svc cloud-job           "$ROOT/cloud-job/target/cloud-job.jar"
+  start_svc() {
+    local name=$1 jar=$2
+    setsid nohup "$JAVA_HOME/bin/java" -jar "$jar" > "/tmp/$name.log" 2>&1 &
+    echo "已启动 $name (pid $!) -> 日志 /tmp/$name.log"
+  }
+  for name in "${SERVICES[@]}"; do
+    start_svc "$name" "${JARS[$name]}"
+  done
+fi
 
 wait_ready() {
   local name=$1 url=$2 max=${3:-40}
@@ -81,4 +101,8 @@ echo "########## 消费链路日志 ##########"
 echo "user-service      应出现: 收到订单创建事件 / increaseOrderCount / 收到用户下单数变更事件"
 echo "order-service     应出现: 收到用户下单数变更事件"
 echo "consumer-service  应出现: [consumer-service] 收到订单创建事件 / 收到用户下单数变更事件"
-echo "查看: tail -f /tmp/user-service.log /tmp/order-service.log /tmp/consumer-service.log"
+if [ "$MODE" = "image" ]; then
+  echo "查看容器日志: docker compose -f deploy/docker/services/docker-compose.yml logs -f"
+else
+  echo "查看: tail -f /tmp/user-service.log /tmp/order-service.log /tmp/consumer-service.log"
+fi

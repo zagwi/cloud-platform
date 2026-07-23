@@ -32,6 +32,11 @@
             <groupId>com.example.cloud</groupId>
             <artifactId>common-redis</artifactId>
         </dependency>
+        <!-- 暴露 Prometheus 指标端点 /actuator/prometheus -->
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-registry-prometheus</artifactId>
+        </dependency>
     </dependencies>
 
     <build>

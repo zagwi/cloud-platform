@@ -13,6 +13,7 @@ declare -A MODULES=(
   [cloud-gateway]="cloud-gateway/target/cloud-gateway.jar"
   [user-service]="cloud-service/user-service/target/user-service.jar"
   [order-service]="cloud-service/order-service/target/order-service.jar"
+  [consumer-service]="cloud-service/consumer-service/target/consumer-service.jar"
   [cloud-job]="cloud-job/target/cloud-job.jar"
 )
 
