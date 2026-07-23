@@ -1,0 +1,20 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: platform-config
+  namespace: cloud-platform
+data:
+  NACOS_ADDR: "nacos:8848"
+  KAFKA_SERVERS: "kafka:9092"
+  MYSQL_HOST: "mysql"
+  MYSQL_PORT: "3306"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: platform-secret
+  namespace: cloud-platform
+type: Opaque
+stringData:
+  MYSQL_USER: "root"
+  MYSQL_PASSWORD: "root123"

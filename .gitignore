@@ -1,0 +1,24 @@
+# 构建产物
+target/
+**/target/
+*.class
+*.jar
+*.war
+
+# 编译/IDE 生成的中间文件
+*.lst
+*.log
+.idea/
+*.iml
+.vscode/
+.settings/
+.classpath
+.project
+
+# 本地日志（运行时输出到 /tmp，不在仓库内）
+logs/
+*.log
+
+# 系统
+.DS_Store
+Thumbs.db

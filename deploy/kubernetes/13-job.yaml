@@ -1,0 +1,38 @@
+# 定时任务服务：单副本部署避免重复执行（多副本需引入 ShedLock/XXL-Job）
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cloud-job
+  namespace: cloud-platform
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: { app: cloud-job }
+  template:
+    metadata:
+      labels: { app: cloud-job }
+    spec:
+      containers:
+        - name: cloud-job
+          image: cloud/cloud-job:1.0.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8084
+          env:
+            - name: SERVER_PORT
+              value: "8084"
+          envFrom:
+            - configMapRef: { name: platform-config }
+          resources:
+            requests: { cpu: 100m, memory: 384Mi }
+            limits: { cpu: 500m, memory: 768Mi }
+          readinessProbe:
+            httpGet: { path: /actuator/health/readiness, port: 8084 }
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /actuator/health/liveness, port: 8084 }
+            initialDelaySeconds: 60
+            periodSeconds: 15

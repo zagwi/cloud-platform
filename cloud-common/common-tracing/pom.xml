@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>com.example.cloud</groupId>
+        <artifactId>cloud-common</artifactId>
+        <version>1.0.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>common-tracing</artifactId>
+    <packaging>jar</packaging>
+    <description>
+        链路追踪公共模块：Micrometer Tracing (Brave 桥接) + Zipkin 上报。
+        不依赖 servlet / webflux，gateway(WebFlux) 与业务服务(servlet) 通用。
+        引入本模块后，Spring Boot 自动配置会：
+        1. 为每个请求创建 Span，跨 HTTP / Feign / WebClient / Kafka 传递 Trace 上下文
+        2. 按 management.tracing.sampling.probability 采样后上报到 Zipkin
+    </description>
+
+    <dependencies>
+        <!-- Micrometer Tracing 的 Brave 桥接：触发 MicrometerTracing / Zipkin 自动配置 -->
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-tracing-bridge-brave</artifactId>
+        </dependency>
+
+        <!-- 关键：bridge-brave 将 brave 标为 optional、zipkin-reporter-brave 将其标为 provided，
+             二者都不会向业务服务传递 brave。必须显式以 compile 声明 brave 才能打进运行时 classpath -->
+        <dependency>
+            <groupId>io.zipkin.brave</groupId>
+            <artifactId>brave</artifactId>
+            <version>5.16.0</version>
+        </dependency>
+        <!-- 客户端(WebClient / RestTemplate / Feign)注入 B3 传播头，实现跨服务链路串联 -->
+        <dependency>
+            <groupId>io.zipkin.brave</groupId>
+            <artifactId>brave-instrumentation-spring-web</artifactId>
+            <version>5.16.0</version>
+        </dependency>
+        <!-- Zipkin 上报 sender（bridge-brave 排除了 zipkin-reporter2，需显式声明）。
+             选 3.4.0：配套 brave 5.x，与 micrometer-tracing 1.2.9 兼容；勿用 3.5.x（其拉 brave 6.x 冲突） -->
+        <dependency>
+            <groupId>io.zipkin.reporter2</groupId>
+            <artifactId>zipkin-reporter-brave</artifactId>
+            <version>3.4.0</version>
+        </dependency>
+
+        <!-- Reactor 上下文传播：使 WebFlux(Gateway) 跨响应式线程边界传播 Trace 上下文 -->
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>context-propagation</artifactId>
+            <version>1.2.1</version>
+        </dependency>
+    </dependencies>
+</project>
