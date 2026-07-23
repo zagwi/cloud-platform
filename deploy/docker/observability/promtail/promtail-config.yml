@@ -1,0 +1,18 @@
+server:
+  http_listen_port: 9080
+  grpc_listen_port: 0
+
+positions:
+  filename: /tmp/promtail-positions.yaml
+
+clients:
+  - url: http://loki:3100/loki/api/v1/push
+
+scrape_configs:
+  # 采集宿主机 /tmp 下各服务日志（与运行实例日志路径一致）
+  - job_name: microservices
+    static_configs:
+      - targets: ['localhost']
+        labels:
+          job: cloud-platform
+          __path__: /tmp/logs/*-service.log

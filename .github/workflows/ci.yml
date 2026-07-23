@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: Build (skip tests)
+        run: mvn -B clean package -DskipTests
+
+      - name: Upload gateway jar
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloud-gateway
+          path: cloud-gateway/target/cloud-gateway.jar
+          if-no-files-found: warn
+
+      - name: Upload service jars
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloud-services
+          path: |
+            cloud-service/*/target/*.jar
+            cloud-job/target/cloud-job.jar
+          if-no-files-found: warn

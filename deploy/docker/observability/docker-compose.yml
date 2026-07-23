@@ -1,0 +1,62 @@
+# 可观测性与治理配套栈（可选，按需启动，不与主中间件 compose 冲突）
+# 使用：在 deploy/docker/observability 目录执行
+#   docker compose up -d            # 启动全部
+#   docker compose up -d prometheus # 仅启动 Prometheus
+#
+# 端口：
+#   Prometheus   9090
+#   Grafana      3000  (admin/admin，首次登录请改密)
+#   Loki         3100  (日志存储，供 Grafana 数据源)
+#   Promtail       (日志采集，读取宿主机 /tmp/*.log 推送到 Loki)
+#   Sentinel Dash 8858 (Sentinel 控制台，服务需配置 spring.cloud.sentinel.transport.dashboard=127.0.0.1:8858)
+
+services:
+  prometheus:
+    image: prom/prometheus:2.53.0
+    container_name: cloud-prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.1.0
+    container_name: cloud-grafana
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+    depends_on:
+      - prometheus
+      - loki
+    restart: unless-stopped
+
+  loki:
+    image: grafana/loki:3.1.0
+    container_name: cloud-loki
+    ports:
+      - "3100:3100"
+    command: -config.file=/etc/loki/local-config.yaml
+    restart: unless-stopped
+
+  promtail:
+    image: grafana/promtail:3.1.0
+    container_name: cloud-promtail
+    volumes:
+      - /tmp:/tmp/logs:ro
+      - ./promtail/promtail-config.yml:/etc/promtail/config.yml:ro
+    command: -config.file=/etc/promtail/config.yml
+    depends_on:
+      - loki
+    restart: unless-stopped
+
+  sentinel-dashboard:
+    image: bladex/sentinel-dashboard:1.8.6
+    container_name: cloud-sentinel
+    ports:
+      - "8858:8858"
+    restart: unless-stopped

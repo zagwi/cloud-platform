@@ -1,11 +1,16 @@
 server:
   port: 8080
+  # 优雅停机：收到 SIGTERM 后停止接收新连接，等待在途请求完成（配合 K8s preStop/滚动发布）
+  shutdown: graceful
 
 spring:
   application:
     name: cloud-gateway
+  # 优雅停机等待在途请求完成的超时（<= K8s terminationGracePeriodSeconds）
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+  # 从 Nacos 配置中心加载同名配置（可选，不存在不报错）
   config:
-    # 从 Nacos 配置中心加载同名配置（可选，不存在不报错）
     import: optional:nacos:${spring.application.name}.yaml
   cloud:
     nacos:
@@ -52,13 +57,19 @@ spring:
                 keyResolver: "#{@remoteAddrKeyResolver}"
       default-filters:
         - AddResponseHeader=X-Gateway, cloud-gateway
-
   # 网关限流所需 Redis（Reactive 客户端，复用本地 cloud-redis:6379）
   data:
     redis:
       host: ${REDIS_HOST:127.0.0.1}
       port: ${REDIS_PORT:6379}
       database: 1
+
+# 网关鉴权（默认关闭，保持本地演示无需 token 即可访问；生产置 enabled: true 并提供强密钥）
+gateway:
+  security:
+    enabled: false
+    secret: cloud-platform-secret-key-change-me
+    expiration-minutes: 120
 
 # Resilience4j 熔断配置（网关路由级熔断使用）
 resilience4j:
@@ -88,7 +99,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,gateway
+        include: health,info,gateway,prometheus
   endpoint:
     health:
       probes:

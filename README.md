@@ -253,12 +253,40 @@ curl http://<node-ip>:30080/api/user/1
 各服务启动时通过 `spring.config.import: optional:nacos:<服务名>.yaml` 拉取 Nacos 配置。
 在 Nacos 控制台创建 Data ID 为 `user-service.yaml`（group: DEFAULT_GROUP，格式 yaml）即可覆盖本地配置，支持动态刷新（`@RefreshScope`）。
 
-## 8. 生产化建议
+## 8. 生产化建议（已落地 / 待办）
 
-- 定时任务多副本：引入 ShedLock（DB 分布式锁）或迁移至 XXL-Job
-- Kafka 消费失败：接入重试 Topic + 死信队列
-- 中间件：生产使用 Operator / 云托管（当前 K8s 清单中间件为演示级单副本）
-- 可观测性：链路追踪已落地（Micrometer Tracing + Zipkin，见上文）；指标侧建议再接入 Micrometer + Prometheus + Grafana
-- 链路追踪存储：本地 Zipkin 用内存存储（演示级），生产建议切换 `STORAGE_TYPE=elasticsearch` 并独立部署
-- 安全：网关层接入认证鉴权（Spring Security OAuth2 / JWT 全局过滤器）
-- 若希望完全去 Nacos 化：可替换为 `spring-cloud-starter-kubernetes-client-all`，用 K8s Service 做发现、ConfigMap 做配置
+- **安全（已落地网关 JWT）**：`cloud-gateway` 新增 `AuthGlobalFilter` 全局鉴权过滤器（HS256），默认 `gateway.security.enabled=false` 关闭以保持演示可用；生产置 `true` 并指定强密钥 `gateway.security.secret`，建议认证服务签发、网关只验签（RS256）。Nacos 鉴权当前仍关闭（`NACOS_AUTH_ENABLE=false`），生产务必开启。
+- **指标 + 看板（已落地 Prometheus）**：各服务引入 `micrometer-registry-prometheus`，暴露 `/actuator/prometheus`；配套 `deploy/docker/observability` 提供 Prometheus(9090) + Grafana(3000)，`prometheus.yml` 已配 5 个服务抓取目标。Grafana 数据源（Prometheus/Loki）已 provisioning。
+- **集中日志（已提供 Loki/Promtail）**：`observability` 栈含 Loki(3100) + Promtail，Promtail 读取宿主机 `/tmp/*-service.log` 推送到 Loki，Grafana 中切换 Loki 数据源即可检索。
+- **链路追踪存储（建议）**：本地 Zipkin 用内存存储（演示级），生产建议 `STORAGE_TYPE=elasticsearch` 并独立部署。
+- **熔断限流（已引入 Sentinel）**：各服务引入 `spring-cloud-starter-alibaba-sentinel`，启动 `observability` 中的 Sentinel Dashboard(8858) 后可视化配置规则；与既有 Resilience4j（Feign/网关）互补。
+- **Kafka 幂等（已落地）**：`user-service` 消费 `order-created` 时按 `orderNo` 用 Redis `setIfAbsent` 去重，避免重试/重平衡导致 `order_count` 重复累加。Kafka 生产端已开 `enable.idempotence=true`、消费端 `ack-mode=record` + 死信队列。
+- **优雅上下线（已落地）**：所有服务 `server.shutdown=graceful` + `spring.lifecycle.timeout-per-shutdown-phase=30s`，滚动发布/K8s preStop 时不再接收新请求、等待在途请求完成。
+- **API 文档（已落地 SpringDoc）**：各服务引入 SpringDoc，直访各服务 `/swagger-ui.html`（如 `http://localhost:8081/swagger-ui.html`）；经网关发现路由也可直达各服务 docs（如 `http://localhost:8080/user-service/v3/api-docs`）。
+- **多环境（配置已支持）**：通过 `NACOS_NAMESPACE`（dev/test/prod）隔离配置与注册；Nacos 控制台建对应 namespace 即可。
+- **定时任务多副本（待办）**：建议引入 ShedLock 或迁移至 XXL-Job。
+- **中间件高可用（待办）**：生产使用 Operator / 云托管，当前 K8s 清单中间件为演示级单副本。
+- **分布式事务（待办）**：跨服务强一致场景（扣库存/扣余额）建议引入 Seata（AT/TCC）或 Saga；当前订单/用户一致性靠 Kafka 最终一致。
+- **去 Nacos 化（可选）**：可替换为 `spring-cloud-starter-kubernetes-client-all`，用 K8s Service 做发现、ConfigMap 做配置。
+
+## 9. 已落地的工程化增强（如何启用）
+
+| 能力 | 代码位置 | 启用方式 |
+|---|---|---|
+| 网关 JWT 鉴权 | `cloud-gateway/.../security/AuthGlobalFilter` + `JwtUtil` | `gateway.security.enabled=true`（yml/env），并提供 `gateway.security.secret` |
+| Prometheus 指标 | 各服务 `micrometer-registry-prometheus` + `/actuator/prometheus` | 启动 observability 栈：`cd deploy/docker/observability && docker compose up -d`；访问 `http://localhost:9090` |
+| Grafana 看板 | observability 栈 | `http://localhost:3000`（admin/admin） |
+| SpringDoc 文档 | 各服务 `springdoc-openapi-*` | 各服务 `/swagger-ui.html`（如 `http://localhost:8081/swagger-ui.html`）；网关发现路由 `http://localhost:8080/user-service/v3/api-docs` |
+| Kafka 消费幂等 | `user-service/.../OrderCreatedConsumer` | 默认生效（依赖 Redis） |
+| Sentinel 规则 | `spring-cloud-starter-alibaba-sentinel` | 启动 Sentinel Dashboard(8858) 并配置 `spring.cloud.sentinel.transport.dashboard=127.0.0.1:8858` 后服务自动注册，可视化配流控/降级（未配置则在本地默认规则下运行） |
+| 集中日志 | Loki + Promtail（observability） | 启动后到 Grafana 切 Loki 数据源查 `/tmp/*-service.log` |
+| CICD | `.github/workflows/ci.yml` | 推送到 main/master 触发：JDK17 + `mvn package` + 上传 jar 产物 |
+
+```bash
+# 一键拉起可观测性与治理配套（Prometheus/Grafana/Loki/Promtail/Sentinel Dashboard）
+cd deploy/docker/observability && docker compose up -d
+
+# 启用网关鉴权（本地临时，生产写入 Nacos 配置）
+java -jar cloud-gateway.jar --gateway.security.enabled=true --gateway.security.secret=你的强密钥
+```
+

@@ -61,6 +61,21 @@
             <groupId>com.example.cloud</groupId>
             <artifactId>common-tracing</artifactId>
         </dependency>
+        <!-- 指标：Micrometer -> Prometheus（暴露 /actuator/prometheus 供抓取） -->
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-registry-prometheus</artifactId>
+        </dependency>
+        <!-- API 文档（SpringDoc，servlet 服务） -->
+        <dependency>
+            <groupId>org.springdoc</groupId>
+            <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+        </dependency>
+        <!-- 熔断限流（Sentinel，与 Resilience4j 互补；接入 sentinel-dashboard 后可可视化配置） -->
+        <dependency>
+            <groupId>com.alibaba.cloud</groupId>
+            <artifactId>spring-cloud-starter-alibaba-sentinel</artifactId>
+        </dependency>
         <dependency>
             <groupId>org.springframework.kafka</groupId>
             <artifactId>spring-kafka</artifactId>

@@ -1,5 +1,6 @@
 server:
   port: 8083
+  shutdown: graceful
 
 spring:
   application:
@@ -45,7 +46,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,metrics
+        include: health,info,metrics,prometheus
   endpoint:
     health:
       probes:
