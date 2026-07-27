@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Project-level Maven toolchains: forces every `mvn` invocation (in this repo) to compile
+  with JDK 17, regardless of which JDK the `mvn` launcher itself runs on.
+
+  WHY: <java.version>17</java.version> in the root pom only controls the *bytecode target*,
+  NOT the javac that actually compiles. When the environment's default JDK is newer (e.g. a
+  mise-managed 26), Maven runs on that JDK and Lombok 1.18.34 crashes against javac internals
+  (TypeTag :: UNKNOWN). Toolchains make Maven select JDK 17's javac explicitly.
+
+  PORTABILITY: the <jdkHome> below is an absolute path and is machine-specific. On a different
+  machine, change it to that host's JDK 17 home (or set JAVA_HOME and adjust). The version
+  requirement (17) is what really matters and stays constant.
+-->
+<toolchains>
+  <toolchain>
+    <type>jdk</type>
+    <provides>
+      <version>17</version>
+      <vendor>openjdk</vendor>
+    </provides>
+    <configuration>
+      <jdkHome>/usr/lib/jvm/java-17-openjdk</jdkHome>
+    </configuration>
+  </toolchain>
+</toolchains>

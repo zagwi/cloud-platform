@@ -193,5 +193,33 @@
                 </plugin>
             </plugins>
         </pluginManagement>
+        <plugins>
+            <!--
+              Toolchains enforcement: requires a JDK 17 toolchain (see .mvn/toolchains.xml) so the
+              build uses JDK 17's javac even when `mvn` itself runs on a newer JDK. Prevents the
+              Lombok-on-newer-JDK crash (TypeTag :: UNKNOWN). Build FAILS loudly if JDK 17 is absent,
+              instead of silently compiling on the wrong JDK.
+            -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-toolchains-plugin</artifactId>
+                <version>3.0.0</version>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>toolchain</goal>
+                        </goals>
+                    </execution>
+                </executions>
+                <configuration>
+                    <toolchains>
+                        <jdk>
+                            <version>17</version>
+                            <vendor>openjdk</vendor>
+                        </jdk>
+                    </toolchains>
+                </configuration>
+            </plugin>
+        </plugins>
     </build>
 </project>
