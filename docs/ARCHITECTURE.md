@@ -1,7 +1,11 @@
 # cloud-platform 架构与技术设计
 
 > 本文档聚焦**技术栈、系统架构、核心链路与组件设计原理**。
-> 构建、部署、运行、压测、运行时操作等**运维 / 操作类说明**见根目录 `README.md`。
+> 构建、部署、运行、压测、运行时操作等**运维 / 操作类说明**见 [DEPLOYMENT.md](DEPLOYMENT.md) / [OPERATIONS.md](OPERATIONS.md)；可视化部署入口见 [WEB_CONSOLE.md](WEB_CONSOLE.md)。
+
+## 0. 控制台作为控制面
+
+Web 控制台（`deploy/web-console`，见 [WEB_CONSOLE.md](WEB_CONSOLE.md)）是整套平台的**可视化控制面**：它不实现部署逻辑，只通过 Web UI 触发 `start-k3d.sh` / `run-loadtest.sh` / `kubectl` 等脚本并以 SSE 流式回传输出。设计原则：**控制逻辑只在 `.sh` 脚本**、**脚本可脱离控制台独立运行**、**后端只做薄封装（exec + 转发 + 只读状态聚合）**、**前端只做展示与触发**。这样保证控制台与命令行两条路径行为一致、可互相替代。
 
 ## 1. 技术栈
 
