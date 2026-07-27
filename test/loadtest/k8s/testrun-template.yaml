@@ -1,0 +1,36 @@
+# TestRun (k6-operator) — 由 test/loadtest/k8s/start-loadtest-operator.sh 经 envsubst 渲染
+# 自托管、无 Grafana Cloud；触发方式：kubectl apply 或 Headlamp UI(Custom Resources -> TestRun -> Create)。
+apiVersion: k6.io/v1alpha1
+kind: TestRun
+metadata:
+  name: ${NAME}
+  namespace: ${NS}
+spec:
+  # parallelism: k6 runner 分片数（分布式加压）。1 = 单 runner。
+  parallelism: ${PARALLELISM}
+  # paused: 必须为 "false" 才会自动开跑（CRD 默认 "true" 仅初始化 VU 不执行）。
+  paused: "${PAUSED}"
+  script:
+    configMap:
+      name: k6-scripts
+      file: ${SCRIPT}
+  runner:
+    image: grafana/k6:0.52.0
+    env:
+      - name: BASE_URL
+        value: ${BASE_URL}
+      - name: RATE
+        value: "${RATE}"
+      - name: VUS
+        value: "${VUS}"
+      - name: MAXVUS
+        value: "${MAXVUS}"
+      - name: DURATION
+        value: ${DURATION}
+      # 仅当集群内 Prometheus 可达时非空；k6 走 Remote Write 推给 Grafana(k6 Load Test 面板)。
+      - name: K6_PROMETHEUS_RW_SERVER_URL
+        value: ${PROM_URL}
+  starter:
+    image: grafana/k6:0.52.0
+  # 额外 k6 参数；有 Prometheus 时为 "--out experimental-prometheus-rw"，否则空。
+  arguments: ${K6_ARGS}

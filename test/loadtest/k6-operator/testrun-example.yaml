@@ -1,0 +1,46 @@
+# =============================================================
+#  k6-operator TestRun —— 可直接在 Headlamp UI 里粘贴触发
+# -------------------------------------------------------------
+#  前置：
+#    1) 已装 k6-operator：bash deploy/kubernetes/start-k3d.sh --with-k6-operator
+#    2) 集群内已有 ConfigMap k6-scripts（--with-k6-operator 已自动建；
+#       若单独装 operator，先跑一次 test/loadtest/k8s/start-loadtest-operator.sh 建它）
+#    3) 扩/缩业务副本在 Headlamp：Workloads -> Deployments -> Scale（本资源只跑压测，不碰副本）
+#
+#  在 Headlamp 触发：
+#    Custom Resources -> k6.io / TestRun -> [+ Create] -> 粘贴本文件 -> Create
+#    （kubectl 等价：kubectl -n cloud-platform apply -f 本文件）
+#  看实时指标：Grafana -> k6 Load Test 面板（需开启 Prometheus remote-write，见下方 arguments/env）
+# =============================================================
+apiVersion: k6.io/v1alpha1
+kind: TestRun
+metadata:
+  name: k6-mixed-r500-demo          # 改名避免冲突；同名的旧 TestRun 会被覆盖
+  namespace: cloud-platform
+spec:
+  parallelism: 1                    # 分片数；>1 即分布式加压（多 runner 合力）
+  paused: "false"                   # 必须 "false" 才自动开跑（默认 "true" 仅初始化 VU）
+  script:
+    configMap:
+      name: k6-scripts
+      file: mixed.js                # 可选 mixed.js / order.js / user.js
+  runner:
+    image: grafana/k6:0.52.0
+    env:
+      - name: BASE_URL
+        value: http://cloud-gateway:8080
+      - name: RATE
+        value: "500"
+      - name: VUS
+        value: "500"
+      - name: MAXVUS
+        value: "2000"
+      - name: DURATION
+        value: 120s
+      # 有 Prometheus 时 uncomment 下行，让 k6 推指标到 Grafana：
+      #- name: K6_PROMETHEUS_RW_SERVER_URL
+      #  value: http://prometheus:9090/api/v1/write
+  starter:
+    image: grafana/k6:0.52.0
+  # 有 Prometheus 时改成：arguments: --out experimental-prometheus-rw
+  arguments: ""

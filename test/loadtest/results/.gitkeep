@@ -1,0 +1,6 @@
+# 压测过程与结果目录（由 test/loadtest/scale-loadtest.sh / campaign.sh 写入）
+#
+# - <service>-r<replicas>-<scenario>-R<rate>-<ts>.log : 每档完整 k6 日志（含梯度加压的吞吐/时延/错误率）
+# - INDEX.md                                      : 汇总表（每档一行，机器/人工可读）
+#
+# 本目录由压测脚本自动创建并填充；首次提交时仅保留此占位文件以纳入版本管理。
