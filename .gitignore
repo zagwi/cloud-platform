@@ -22,3 +22,14 @@ logs/
 # 系统
 .DS_Store
 Thumbs.db
+
+# 前端依赖与构建产物
+deploy/web-console/node_modules/
+deploy/web-console/dist/
+
+# 数据库备份（运行时）
+deploy/docker/middleware/backups/
+
+# 压测运行结果（运行时输出）
+test/loadtest/results/*.log
+test/loadtest/results/INDEX.md
