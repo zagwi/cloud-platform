@@ -1,4 +1,50 @@
-# 中间件：Nacos / Kafka(KRaft) / MySQL —— 演示用单副本，生产建议使用 Operator 或托管服务
+# 中间件：Nacos / Kafka(KRaft) / MySQL / Redis / Zipkin —— 演示用单副本，生产建议使用 Operator 或托管服务
+# 已补 resources.requests/limits：使 cloud-platform 命名空间可启用 cpu/memory 级 ResourceQuota（见 43-resourcequota.yaml）。
+# 量级为演示级单副本取值；生产按实际压测容量调整。
+---
+# MySQL 初始化：建 cloud_user / cloud_order 库并建表（挂到 /docker-entrypoint-initdb.d 自动执行）
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mysql-init
+  namespace: cloud-platform
+data:
+  01-init.sql: |
+    CREATE DATABASE IF NOT EXISTS cloud_user DEFAULT CHARACTER SET utf8mb4;
+    USE cloud_user;
+    CREATE TABLE IF NOT EXISTS t_user (
+        id          BIGINT       NOT NULL COMMENT '主键(雪花ID)',
+        username    VARCHAR(64)  NOT NULL COMMENT '用户名',
+        nickname    VARCHAR(64)  DEFAULT NULL COMMENT '昵称',
+        email       VARCHAR(128) DEFAULT NULL COMMENT '邮箱',
+        status      TINYINT      NOT NULL DEFAULT 1 COMMENT '0-禁用 1-正常',
+        order_count INT          NOT NULL DEFAULT 0 COMMENT '累计下单数',
+        create_time DATETIME     NOT NULL COMMENT '创建时间',
+        update_time DATETIME     NOT NULL COMMENT '更新时间',
+        deleted     TINYINT      NOT NULL DEFAULT 0 COMMENT '逻辑删除',
+        PRIMARY KEY (id),
+        UNIQUE KEY uk_username (username)
+    ) ENGINE = InnoDB COMMENT '用户表';
+    INSERT INTO t_user (id, username, nickname, email, status, order_count, create_time, update_time, deleted)
+    VALUES (1, 'admin', '管理员', 'admin@example.com', 1, 0, NOW(), NOW(), 0)
+    ON DUPLICATE KEY UPDATE update_time = NOW();
+
+    CREATE DATABASE IF NOT EXISTS cloud_order DEFAULT CHARACTER SET utf8mb4;
+    USE cloud_order;
+    CREATE TABLE IF NOT EXISTS t_order (
+        id          BIGINT         NOT NULL COMMENT '主键(雪花ID)',
+        order_no    VARCHAR(32)    NOT NULL COMMENT '订单号',
+        user_id     BIGINT         NOT NULL COMMENT '用户ID',
+        amount      DECIMAL(12, 2) NOT NULL COMMENT '订单金额',
+        status      TINYINT        NOT NULL DEFAULT 0 COMMENT '0-待支付 1-已支付 2-已取消',
+        create_time DATETIME       NOT NULL COMMENT '创建时间',
+        update_time DATETIME       NOT NULL COMMENT '更新时间',
+        deleted     TINYINT        NOT NULL DEFAULT 0 COMMENT '逻辑删除',
+        PRIMARY KEY (id),
+        UNIQUE KEY uk_order_no (order_no),
+        KEY idx_user_id (user_id)
+    ) ENGINE = InnoDB COMMENT '订单表';
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -14,13 +60,17 @@ spec:
     spec:
       containers:
         - name: nacos
-          image: nacos/nacos-server:v2.3.2
+          image: nacos/nacos-server:v2.4.2
+          imagePullPolicy: IfNotPresent
           env:
             - name: MODE
               value: standalone
           ports:
             - containerPort: 8848
             - containerPort: 9848
+          resources:
+            requests: { cpu: 500m, memory: 1Gi }
+            limits: { cpu: "1", memory: 2Gi }
 ---
 apiVersion: v1
 kind: Service
@@ -49,11 +99,12 @@ spec:
       containers:
         - name: kafka
           image: bitnami/kafka:3.7
+          imagePullPolicy: IfNotPresent
           env:
             - name: KAFKA_CFG_NODE_ID
               value: "0"
             - name: KAFKA_CFG_PROCESS_ROLES
-              value: "controller,broker"
+              value: controller,broker
             - name: KAFKA_CFG_CONTROLLER_QUORUM_VOTERS
               value: "0@localhost:9093"
             - name: KAFKA_CFG_LISTENERS
@@ -64,6 +115,9 @@ spec:
               value: "CONTROLLER"
           ports:
             - containerPort: 9092
+          resources:
+            requests: { cpu: 500m, memory: 1Gi }
+            limits: { cpu: "1", memory: 2Gi }
 ---
 apiVersion: v1
 kind: Service
@@ -91,12 +145,23 @@ spec:
       containers:
         - name: mysql
           image: mysql:8.4
+          imagePullPolicy: IfNotPresent
           env:
             - name: MYSQL_ROOT_PASSWORD
               valueFrom:
                 secretKeyRef: { name: platform-secret, key: MYSQL_PASSWORD }
           ports:
             - containerPort: 3306
+          volumeMounts:
+            - name: mysql-init
+              mountPath: /docker-entrypoint-initdb.d
+          resources:
+            requests: { cpu: 500m, memory: 1Gi }
+            limits: { cpu: "1", memory: 2Gi }
+      volumes:
+        - name: mysql-init
+          configMap:
+            name: mysql-init
 ---
 apiVersion: v1
 kind: Service
@@ -107,3 +172,72 @@ spec:
   selector: { app: mysql }
   ports:
     - { name: mysql, port: 3306, targetPort: 3306 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis
+  namespace: cloud-platform
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: redis }
+  template:
+    metadata:
+      labels: { app: redis }
+    spec:
+      containers:
+        - name: redis
+          image: redis:7.2
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 6379
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { cpu: 500m, memory: 512Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+  namespace: cloud-platform
+spec:
+  selector: { app: redis }
+  ports:
+    - { name: redis, port: 6379, targetPort: 6379 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: zipkin
+  namespace: cloud-platform
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: zipkin }
+  template:
+    metadata:
+      labels: { app: zipkin }
+    spec:
+      containers:
+        - name: zipkin
+          image: openzipkin/zipkin:latest
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: STORAGE_TYPE
+              value: mem
+          ports:
+            - containerPort: 9411
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { cpu: 500m, memory: 512Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: zipkin
+  namespace: cloud-platform
+spec:
+  selector: { app: zipkin }
+  ports:
+    - { name: zipkin, port: 9411, targetPort: 9411 }

@@ -36,3 +36,9 @@ spec:
             httpGet: { path: /actuator/health/liveness, port: 8084 }
             initialDelaySeconds: 60
             periodSeconds: 15
+          # 启动探针：Spring Boot 冷启动慢，给 300s 宽限（10s×30），避免 liveness 在启动期误杀 Pod
+          startupProbe:
+            httpGet: { path: /actuator/health/liveness, port: 8084 }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 30

@@ -1,0 +1,24 @@
+# ResourceQuota —— 弹性/治理层。限制 cloud-platform 命名空间可消耗的总资源上限，防止
+# 误配/失控（如无限扩副本、误起大量临时 Pod）把单节点 k3d 打爆。
+#
+# 启用说明：本清单与 44-limitrange.yaml 配套使用。ResourceQuota 对 limits/requests 设了
+# 上限后，K8s 要求命名空间内「每个容器」都显式声明 limits/requests，否则 Pod 会被拒。
+# 因此中间件/业务/edge/可观测组件都已补 resources（见 02/10~14/21~24/23），而 k6 Job、
+# k6-operator runner/starter 等临时 Pod 由 44-limitrange.yaml 自动补默认 requests/limits。
+#
+# 数值为演示级（允许 5 个业务服务各扩到 4 副本 + 中间件 + 可观测 + 1~2 个临时 Pod 的头部余量），
+# 仍是「上限」（不预留），不会比今天更难调度；生产按真实容量收紧即可。
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: cloud-platform-quota
+  namespace: cloud-platform
+spec:
+  hard:
+    # Pod 数硬上限（防止失控起大量 Pod）
+    pods: "40"
+    # CPU / 内存 配额（requests 即调度口径，limits 为硬上限）
+    requests.cpu: "12"
+    limits.cpu: "32"
+    requests.memory: 20Gi
+    limits.memory: 32Gi

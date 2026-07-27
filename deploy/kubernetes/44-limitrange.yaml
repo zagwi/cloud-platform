@@ -1,0 +1,23 @@
+# LimitRange —— 弹性/治理层。为未显式声明 resources 的容器提供默认 requests/limits，
+# 配合 43-resourcequota.yaml 的 cpu/memory 配额：配额要求命名空间内「每个容器」都设
+# limits/requests，否则 Pod 会被拒。本 LimitRange 自动给缺省容器补默认值，覆盖：
+#   - k6 压测 Job（30-loadtest-k6.yaml 的 k6 容器未声明 resources）
+#   - k6-operator 的 runner/starter Pod（由 operator 动态创建，不修改 vendored 的 31 清单）
+#   - 任何其它未声明 resources 的临时/辅助 Pod
+# 这样它们既能满足配额准入，又不会因缺省而被 APIServer 拒绝。
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: cloud-platform-limits
+  namespace: cloud-platform
+spec:
+  limits:
+    - type: Container
+      # 缺省 limits（容器未声明时填入）
+      default:
+        cpu: 500m
+        memory: 512Mi
+      # 缺省 requests（容器未声明时填入；K8s 要求 requests<=limits）
+      defaultRequest:
+        cpu: 100m
+        memory: 128Mi

@@ -1,0 +1,98 @@
+# 边缘网关：把 docker 版 Nginx（80 -> gateway:8080，/nginx-health）原样搬进集群。
+# upstream 由 127.0.0.1:8080 改为集群内 Service 名 cloud-gateway:8080。
+# 访问（非侵入式，不改 k3d 端口映射）：kubectl -n cloud-platform port-forward svc/edge 8080:80
+#   然后浏览器/ curl http://localhost:8080/   （等价于 docker 的 http://localhost/）
+#   健康检查：curl http://localhost:8080/nginx-health
+#
+# 若想用 k3d 宿主端口直接映射（如 30070），在 start-k3d.sh 的 CREATE_ARGS 加 -p "30070:30070@loadbalancer"，
+# 并把下方 Service 改为 type: NodePort / nodePort: 30070 后重建集群。
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: edge-nginx-conf
+  namespace: cloud-platform
+data:
+  nginx.conf: |
+    user  nginx;
+    worker_processes  auto;
+    error_log  /var/log/nginx/error.log warn;
+    pid        /var/run/nginx.pid;
+    events { worker_connections 1024; }
+    http {
+        include       /etc/nginx/mime.types;
+        default_type  application/octet-stream;
+        log_format  main  '$remote_addr - $remote_user [$time_local] "$request" '
+                          '$status $body_bytes_sent "$http_referer" '
+                          '"$http_user_agent"';
+        access_log  /var/log/nginx/access.log  main;
+        sendfile        on;
+        keepalive_timeout  65;
+        upstream cloud_gateway {
+            server cloud-gateway:8080;
+        }
+        server {
+            listen       80;
+            server_name  _;
+            location = /nginx-health {
+                return 200 "nginx ok\n";
+            }
+            location / {
+                proxy_pass http://cloud_gateway;
+                proxy_http_version 1.1;
+                proxy_set_header Host              $host;
+                proxy_set_header X-Real-IP         $remote_addr;
+                proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+                proxy_set_header X-Forwarded-Proto $scheme;
+                proxy_set_header X-Forwarded-Host  $host;
+                proxy_connect_timeout 5s;
+                proxy_read_timeout   30s;
+            }
+        }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: edge
+  namespace: cloud-platform
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: edge }
+  template:
+    metadata:
+      labels: { app: edge }
+    spec:
+      containers:
+        - name: nginx
+          image: nginx:1.27-alpine
+          ports:
+            - containerPort: 80
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { cpu: 200m, memory: 128Mi }
+          volumeMounts:
+            - { name: conf, mountPath: /etc/nginx/nginx.conf, subPath: nginx.conf, readOnly: true }
+          readinessProbe:
+            httpGet: { path: /nginx-health, port: 80 }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /nginx-health, port: 80 }
+            initialDelaySeconds: 10
+            periodSeconds: 15
+      volumes:
+        - name: conf
+          configMap:
+            name: edge-nginx-conf
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: edge
+  namespace: cloud-platform
+spec:
+  type: ClusterIP
+  selector: { app: edge }
+  ports:
+    - { name: http, port: 80, targetPort: 80 }

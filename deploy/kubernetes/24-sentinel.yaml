@@ -1,0 +1,35 @@
+# Sentinel 控制台：镜像自 docker 版 observability（bladex/sentinel-dashboard:1.8.6）。
+# 业务服务通过 platform-config 里的 SPRING_CLOUD_SENTINEL_TRANSPORT_DASHBOARD=sentinel:8858 自动注册。
+# 访问：kubectl -n cloud-platform port-forward svc/sentinel 8858:8858  -> http://localhost:8858 (sentinel/sentinel)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sentinel
+  namespace: cloud-platform
+  labels: { app: sentinel }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: sentinel }
+  template:
+    metadata:
+      labels: { app: sentinel }
+    spec:
+      containers:
+        - name: sentinel
+          image: bladex/sentinel-dashboard:1.8.6
+          ports:
+            - { containerPort: 8858 }
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { cpu: 500m, memory: 512Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sentinel
+  namespace: cloud-platform
+spec:
+  selector: { app: sentinel }
+  ports:
+    - { name: http, port: 8858, targetPort: 8858 }

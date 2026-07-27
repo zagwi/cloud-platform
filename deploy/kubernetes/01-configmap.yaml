@@ -8,6 +8,10 @@ data:
   KAFKA_SERVERS: "kafka:9092"
   MYSQL_HOST: "mysql"
   MYSQL_PORT: "3306"
+  REDIS_HOST: "redis"
+  REDIS_PORT: "6379"
+  ZIPKIN_ENDPOINT: "http://zipkin:9411/api/v2/spans"
+  SPRING_CLOUD_SENTINEL_TRANSPORT_DASHBOARD: "sentinel:8858"
 ---
 apiVersion: v1
 kind: Secret

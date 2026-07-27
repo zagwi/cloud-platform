@@ -1,0 +1,41 @@
+# Pod Disruption Budget（PDB）— 弹性/治理层。保证节点维护/驱逐（drain）时至少 1 个 Pod 可用，
+# 避免全量中断。仅对多副本无状态服务设置；cloud-job 为单副本定时任务，PDB 会完全阻止其驱逐，故不设置。
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: cloud-gateway-pdb
+  namespace: cloud-platform
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app: cloud-gateway }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: user-service-pdb
+  namespace: cloud-platform
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app: user-service }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: order-service-pdb
+  namespace: cloud-platform
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app: order-service }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: consumer-service-pdb
+  namespace: cloud-platform
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app: consumer-service }

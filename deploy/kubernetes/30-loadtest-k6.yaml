@@ -1,0 +1,40 @@
+# k6 容量压测 Job（k8s 形态）—— 由 test/loadtest/k8s/start-loadtest-k8s.sh 渲染并提交。
+# 变量经 envsubst 注入：SCENARIO VUS RATE MAXVUS DURATION BASE_URL PROM_URL SCRIPT K6_OUT
+#   K6_OUT 为 "--out experimental-prometheus-rw"（仅当 PROM_URL 非空），实现
+#   k6 -> Prometheus Remote Write -> Grafana(k6 Load Test 面板) 实时观测。
+# 脚本来自 k6-scripts ConfigMap（由 start-loadtest-k8s.sh 从 test/loadtest/script 构建）。
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: k6-loadtest
+  namespace: cloud-platform
+  labels: { app: k6-loadtest }
+spec:
+  ttlSecondsAfterFinished: 3600
+  backoffLimit: 0
+  template:
+    metadata:
+      labels: { app: k6-loadtest }
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: k6
+          image: grafana/k6:0.52.0
+          # 用 sh -c 包裹，使 K6_OUT 为空时退化为 "k6 run /scripts/<SCRIPT>"
+          command: ["/bin/sh", "-c"]
+          args:
+            - "k6 run ${K6_OUT} /scripts/${SCRIPT}"
+          env:
+            - { name: BASE_URL, value: "${BASE_URL}" }
+            - { name: RATE,     value: "${RATE}" }
+            - { name: VUS,      value: "${VUS}" }
+            - { name: MAXVUS,   value: "${MAXVUS}" }
+            - { name: DURATION, value: "${DURATION}" }
+            - { name: SCRIPT,   value: "${SCRIPT}" }
+            - { name: PROM_URL, value: "${PROM_URL}" }
+          volumeMounts:
+            - { name: scripts, mountPath: /scripts, readOnly: true }
+      volumes:
+        - name: scripts
+          configMap:
+            name: k6-scripts
