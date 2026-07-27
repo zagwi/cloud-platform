@@ -1,47 +1,65 @@
 #!/usr/bin/env bash
-# 构建并启动业务服务 (gateway/user/order/consumer/job) 并做端到端验证
-# 前提: 中间件已启动 (middleware/start-middleware.sh)
-# 两种运行模式 (通过环境变量 MODE 切换):
-#   MODE=process (默认) -> 直接 java -jar 在宿主机跑 (日志 /tmp/<name>.log)
-#   MODE=image           -> 先 build.sh 构建镜像, 再以 services/docker-compose.yml 启动容器 (--network host, 日志 docker compose logs)
-# 注: 不启用 set -e，避免某一步(如等待超时/curl 非 2xx)导致端到端验证段被跳过
+# Build and start business services (gateway/user/order/consumer/job) and run end-to-end verification
+# Prereq: middleware already started (middleware/start-middleware.sh)
+# Two run modes (controlled by MODE variable at top of build-images.sh, not an env var):
+#   MODE=process (default) -> run directly via java -jar on host (logs in /tmp/<name>.log)
+#   MODE=image           -> build images via build-images.sh first, then start containers with services/docker-compose.yml (--network host, logs via docker compose logs)
+# Note: set -e is intentionally NOT enabled, to avoid skipping the e2e verification block on a single failed step (e.g. wait timeout / non-2xx curl)
 export JAVA_HOME=/usr/lib/jvm/java-17-openjdk
 export MYSQL_PORT=3306
-ROOT=/home/zw/projects/java/cloud-platform
-DIR="$(cd "$(dirname "$0")" && pwd)"
-MODE=${MODE:-process}
-VERSION=${VERSION:-1.0.0}
-cd "$ROOT"
+# Project root (single path anchor, overridable via env var)
+ROOT="${CLOUD_PLATFORM_ROOT:-/home/zw/projects/java/cloud-platform}"
+# Reuse MODE/VERSION variables and build_images function from build-images.sh (MODE is a file variable there, not an env var)
+source "$ROOT/build-images.sh"
 
-# 服务清单: name -> jar 产物路径 (镜像名统一为 cloud/<name>:$VERSION)
+# Service map: name -> full path of jar artifact (image name unified as cloud/<name>:$VERSION)
 declare -A JARS=(
-  [user-service]="cloud-service/user-service/target/user-service.jar"
-  [order-service]="cloud-service/order-service/target/order-service.jar"
-  [consumer-service]="cloud-service/consumer-service/target/consumer-service.jar"
-  [cloud-gateway]="cloud-gateway/target/cloud-gateway.jar"
-  [cloud-job]="cloud-job/target/cloud-job.jar"
+  [user-service]="$ROOT/cloud-service/user-service/target/user-service.jar"
+  [order-service]="$ROOT/cloud-service/order-service/target/order-service.jar"
+  [consumer-service]="$ROOT/cloud-service/consumer-service/target/consumer-service.jar"
+  [cloud-gateway]="$ROOT/cloud-gateway/target/cloud-gateway.jar"
+  [cloud-job]="$ROOT/cloud-job/target/cloud-job.jar"
 )
 SERVICES=(user-service order-service consumer-service cloud-gateway cloud-job)
 
-echo "==> 前置检查: Nacos / Kafka / MySQL / Redis 端口"
-for p in 8848 9092 3306 6379; do
-  if ! (exec 3<>/dev/tcp/127.0.0.1/$p) 2>/dev/null; then echo "端口 $p 未监听，请先运行 middleware/start-middleware.sh"; exit 1; fi
-  exec 3>&- 2>/dev/null
-done
+# Readiness check: a listening port != a ready service (MySQL port open but schema not created,
+# Kafka port open but controller not ready are common). Probe real readiness, not just the port,
+# so business services do not start against a half-initialized dependency and fail to connect.
+echo "==> Readiness check: MySQL / Kafka / Nacos / Redis (real readiness, not just port)"
+wait_dep() {
+  local name=$1 max=$2; shift 2
+  for i in $(seq 1 "$max"); do
+    if "$@" >/dev/null 2>&1; then echo "  $name ready"; return 0; fi
+    sleep 3
+  done
+  echo "  ERROR: $name not ready within timeout; please run middleware/start-middleware.sh first"; return 1
+}
+wait_dep MySQL 20 docker exec cloud-mysql mysql -uroot -proot123 -N -e "SELECT 1;" || exit 1
+wait_dep Kafka 20 docker exec cloud-kafka /opt/bitnami/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list || exit 1
+wait_dep Nacos 20 curl -sf http://localhost:8848/nacos/ || exit 1
+wait_dep Redis 10 docker exec cloud-redis redis-cli ping || exit 1
 
 if [ "$MODE" = "image" ]; then
-  echo "==> 镜像模式: 通过 build.sh 打包并构建全部业务镜像 (cloud/<name>:$VERSION)"
-  bash "$ROOT/build.sh"
-  echo "==> 镜像模式: docker compose 启动业务服务 (host 网络, 见 services/docker-compose.yml)"
-  docker compose -f "$DIR/docker-compose.yml" up -d
+  # Unified build decision (BUILD_MODE: rebuild / skip / incremental) is centralized in build-images.sh's
+  # ensure_images(), so all stacks (docker/k3d/services) behave identically. When invoked by
+  # start-docker.sh the caller already ran the build (passing BUILD_MODE=skip), so this just verifies.
+  IMGS=()
+  for name in "${SERVICES[@]}"; do IMGS+=("cloud/${name}:${VERSION}"); done
+  ensure_images "${IMGS[@]}" || { echo "image build/verify failed, aborting"; exit 1; }
+  echo "==> Image mode: docker compose start business services (host network, see services/docker-compose.yml)"
+  docker compose -f "$ROOT/deploy/docker/services/docker-compose.yml" up -d
 else
-  echo "==> 进程模式: Maven 整体打包 (首次会下载依赖)"
-  mvn clean package -DskipTests > /tmp/build.log 2>&1 && echo "构建完成" || { echo "构建失败"; tail -25 /tmp/build.log; exit 1; }
+  if [ "${BUILD_MODE:-incremental}" = "skip" ]; then
+    echo "==> Process mode: BUILD_MODE=skip, package already built by caller, skip"
+  else
+    echo "==> Process mode: Maven full package (first run downloads dependencies)"
+    mvn -f "$ROOT/pom.xml" clean package -DskipTests > /tmp/build.log 2>&1 && echo "build complete" || { echo "build failed"; tail -25 /tmp/build.log; exit 1; }
+  fi
 
   start_svc() {
     local name=$1 jar=$2
     setsid nohup "$JAVA_HOME/bin/java" -jar "$jar" > "/tmp/$name.log" 2>&1 &
-    echo "已启动 $name (pid $!) -> 日志 /tmp/$name.log"
+    echo "Started $name (pid $!) -> log /tmp/$name.log"
   }
   for name in "${SERVICES[@]}"; do
     start_svc "$name" "${JARS[$name]}"
@@ -50,14 +68,14 @@ fi
 
 wait_ready() {
   local name=$1 url=$2 max=${3:-40}
-  echo "==> 等待 $name 就绪 (最多 $((max*3))s)"
+  echo "==> Waiting for $name (up to $((max*3))s)"
   for i in $(seq 1 "$max"); do
     local code
     code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 5 "$url" 2>/dev/null)
-    if [ "$code" = "200" ]; then echo "$name 就绪"; return 0; fi
+    if [ "$code" = "200" ]; then echo "$name ready"; return 0; fi
     sleep 3
   done
-  echo "$name 未在超时内就绪(继续, 但端到端该服务可能失败)"
+  echo "$name not ready within timeout (continue, but e2e for this service may fail)"
 }
 
 wait_ready gateway          http://localhost:8080/actuator/health 40
@@ -66,43 +84,43 @@ wait_ready order-service    http://localhost:8082/actuator/health 40
 wait_ready consumer-service http://localhost:8083/actuator/health 20
 
 echo
-echo "########## 端到端验证 ##########"
-echo "[1] 创建订单 (POST /api/order) -> 应 200 且含 orderNo"
+echo "########## End-to-end verification ##########"
+echo "[1] Create order (POST /api/order) -> should be 200 and contain orderNo"
 RESP=$(curl -s -X POST http://localhost:8080/api/order -H 'Content-Type: application/json' -d '{"userId":1,"amount":99.99}')
 echo "$RESP"
 ORDER_ID=$(echo "$RESP" | grep -o '"id":[0-9]*' | head -1 | grep -o '[0-9]*$')
-echo "解析到 ORDER_ID=$ORDER_ID"
+echo "Parsed ORDER_ID=$ORDER_ID"
 
-echo "[2] 查询该用户下单数 (DB) -> 应 >=1 (初始 0，被 Kafka 事件累加)"
+echo "[2] Query user's order count (DB) -> should be >=1 (initial 0, incremented by Kafka event)"
 docker exec cloud-mysql mysql -uroot -proot123 -N -e "SELECT order_count FROM cloud_user.t_user WHERE id=1;" 2>/dev/null
 
-echo "[3] 查询订单 (GET /api/order/$ORDER_ID)"
+echo "[3] Query order (GET /api/order/$ORDER_ID)"
 curl -s http://localhost:8080/api/order/$ORDER_ID; echo
 
-echo "[4] Kafka 已创建 topic"
+echo "[4] Kafka topics created"
 docker exec cloud-kafka /opt/bitnami/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list 2>/dev/null
 
-echo "[5] consumer-service 累计消费统计 (GET /api/consumer/stats) -> orderCreatedCount/userCountChangedCount 应 >=1"
+echo "[5] consumer-service cumulative stats (GET /api/consumer/stats) -> orderCreatedCount/userCountChangedCount should be >=1"
 curl -s http://localhost:8083/api/consumer/stats; echo
 
-echo "[6] 验证 Redis 缓存 (user-service 处理请求后 user:1 应写入缓存)"
+echo "[6] Verify Redis cache (user-service writes user:1 to cache after handling a request)"
 curl -s http://localhost:8080/api/user/1 >/dev/null
 docker exec cloud-redis redis-cli get user:1 2>/dev/null | head -c 200; echo
 
-echo "[7] 链路追踪验证 (Zipkin UI: http://localhost:9411)"
+echo "[7] Trace verification (Zipkin UI: http://localhost:9411)"
 ZIP=$(curl -s http://localhost:9411/api/v2/services 2>/dev/null)
-echo "Zipkin 已注册服务名: ${ZIP:-无(请确认 cloud-zipkin 容器已启动)}"
-echo "gateway 最近 trace(限长 600 字符):"
+echo "Zipkin registered service names: ${ZIP:-none (confirm cloud-zipkin container is up)}"
+echo "gateway recent trace (truncated to 600 chars):"
 curl -s "http://localhost:9411/api/v2/traces?serviceName=cloud-gateway&limit=2" 2>/dev/null | head -c 600
 echo
 
 echo
-echo "########## 消费链路日志 ##########"
-echo "user-service      应出现: 收到订单创建事件 / increaseOrderCount / 收到用户下单数变更事件"
-echo "order-service     应出现: 收到用户下单数变更事件"
-echo "consumer-service  应出现: [consumer-service] 收到订单创建事件 / 收到用户下单数变更事件"
+echo "########## Consumption chain logs ##########"
+echo "user-service       should show: received order-created event / increaseOrderCount / received user-count-changed event"
+echo "order-service      should show: received user-count-changed event"
+echo "consumer-service   should show: [consumer-service] received order-created event / received user-count-changed event"
 if [ "$MODE" = "image" ]; then
-  echo "查看容器日志: docker compose -f deploy/docker/services/docker-compose.yml logs -f"
+  echo "View container logs: docker compose -f $ROOT/deploy/docker/services/docker-compose.yml logs -f"
 else
-  echo "查看: tail -f /tmp/user-service.log /tmp/order-service.log /tmp/consumer-service.log"
+  echo "View: tail -f /tmp/user-service.log /tmp/order-service.log /tmp/consumer-service.log"
 fi

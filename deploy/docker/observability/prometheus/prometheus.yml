@@ -33,3 +33,6 @@ scrape_configs:
     metrics_path: '/actuator/prometheus'
     static_configs:
       - targets: ['localhost:8084']
+
+  # k6 压测指标：经 Prometheus Remote Write 直接推送 (start-loadtest.sh)，
+  # 不再走 :9091 抓取；Prometheus 需开启 --web.enable-remote-write-receiver (见 observability compose)

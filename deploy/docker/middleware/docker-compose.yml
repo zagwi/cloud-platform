@@ -7,6 +7,11 @@
 #         注：Nacos 3.x 把控制台端口从 API 端口(8848)拆出，默认跑在容器内 8080，
 #             故需单独映射 8849:8080；浏览器访问 http://localhost:8849/
 #   Redis  6379
+#
+# [P0 容灾] 数据持久化：MySQL/Redis/Kafka/Zookeeper 均已挂载命名卷，容器重建/重启不丢数据。
+#   - redis 另开 appendonly（AOF）持久化；
+#   - kafka/zk 数据目录挂卷（演示级单 broker，生产需多 broker + 副本，见 README §8.3）；
+#   - MySQL 备份见 backup-mysql.sh（定时 mysqldump）。
 services:
   mysql:
     image: mysql:8.4
@@ -33,11 +38,16 @@ services:
       ALLOW_ANONYMOUS_LOGIN: "yes"
     ports:
       - "2181:2181"
+    volumes:
+      - zk-data:/bitnami/zookeeper
 
   kafka:
     image: bitnami/kafka:3.7
     container_name: cloud-kafka
     pull_policy: never
+    # Kafka 与 ZK 同时重启时, ZK 中上一会话的临时节点 /brokers/ids/1 尚未过期,
+    # 新进程注册会抛 NodeExistsException 直接退出; on-failure 自动重试直至旧会话过期
+    restart: on-failure
     depends_on:
       - zookeeper
     environment:
@@ -50,6 +60,8 @@ services:
       ALLOW_PLAINTEXT_LISTENER: "yes"
     ports:
       - "9092:9092"
+    volumes:
+      - kafka-data:/bitnami/kafka
 
   nacos:
     image: nacos/nacos-server:latest
@@ -72,8 +84,11 @@ services:
     image: redis:7.2
     container_name: cloud-redis
     pull_policy: never
+    command: ["redis-server", "--appendonly", "yes"]
     ports:
       - "6379:6379"
+    volumes:
+      - redis-data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -98,3 +113,6 @@ services:
 
 volumes:
   mysql-data:
+  redis-data:
+  kafka-data:
+  zk-data:

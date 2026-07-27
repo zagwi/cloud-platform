@@ -1,0 +1,15 @@
+# k6 部署 (docker 形态) — 仅定义 k6 服务（拉镜像 / 以"独立加压机"姿态经宿主地址打网关）。
+# 由 deploy/docker/start-docker.sh 的 --with-k6 选项负责拉取镜像；这是"部署 k6 基础设施"的部分。
+# 实际跑测（测试环境准备 + 测试逻辑）在 test/loadtest/docker/start-loadtest-docker.sh：
+#   它通过 `docker compose run` 以 -v 挂载脚本卷（-v <repo>/test/loadtest/script:/scripts:ro）并传入场景命令，
+#   本文件不绑卷、不写死 command（测试内容完全由 test/ 侧控制）。
+# 网络说明（重要）：
+#   业务服务用 network_mode: host，gateway 听在宿主 127.0.0.1:8080；本 k6 服务**不复用 host 网络**，
+#   而是走默认 bridge + extra_hosts(host.docker.internal -> host-gateway)，使 k6 容器以"宿主地址"
+#   host.docker.internal:8080 访问宿主上的 gateway —— 模拟"独立加压机打宿主服务"，而非打容器自身 loopback。
+#   真实多主机生产环境：k6 跑在独立加压机，把 BASE_URL / K6_PROMETHEUS_RW_SERVER_URL 覆盖为 Ingress / LB 域名。
+services:
+  k6:
+    image: grafana/k6:0.52.0
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

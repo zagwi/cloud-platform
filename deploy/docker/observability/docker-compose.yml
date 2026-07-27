@@ -7,7 +7,7 @@
 #   Prometheus   9090
 #   Grafana      3000  (admin/admin，首次登录请改密)
 #   Loki         3100  (日志存储，供 Grafana 数据源)
-#   Promtail       (无端口，读取宿主机 /tmp/*.log 推送到 Loki)
+#   Promtail       (无端口，读取宿主机 ${CLOUD_LOG_DIR:-/home/zw/cloud-logs}/*.log 推送到 Loki)
 #   Sentinel Dash 8858 (Sentinel 控制台，服务需配置 spring.cloud.sentinel.transport.dashboard=127.0.0.1:8858)
 
 services:
@@ -15,6 +15,9 @@ services:
     image: prom/prometheus:main-distroless
     container_name: cloud-prometheus
     network_mode: host
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --web.enable-remote-write-receiver
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
     restart: unless-stopped
@@ -42,7 +45,7 @@ services:
     container_name: cloud-promtail
     network_mode: host
     volumes:
-      - /tmp:/tmp/logs:ro
+      - ${CLOUD_LOG_DIR:-/home/zw/cloud-logs}:/tmp/logs:ro
       - ./promtail/promtail-config.yml:/etc/promtail/config.yml:ro
     command: -config.file=/etc/promtail/config.yml
     restart: unless-stopped

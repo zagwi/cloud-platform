@@ -1,0 +1,18 @@
+# 边缘网关：独立 Nginx（host 网络，80 -> cloud-gateway:8080）
+# 用法: docker compose -f deploy/docker/edge/docker-compose.yml up -d
+# 说明:
+#   - 业务栈(services)用 network_mode: host，gateway 在宿主 8080，故 nginx 同样 host 网络，
+#     proxy_pass 指向 127.0.0.1:8080（同一宿主网络，无需 bridge 跨网）。
+#   - 职责：边缘反向代理 + 透传 X-Forwarded-*（限流由内部 SCG 负责，edge 不做 rate limit）。
+#            细粒度治理(服务发现/熔断/JWT/按业务限流)仍由内部 SCG 负责。
+#   - 日志：access/error 落盘 ${CLOUD_LOG_DIR:-/home/zw/cloud-logs}/nginx-*.log，promtail 通配 *.log 自动采集进 Loki。
+#   - 若部署到 K8s，应改用 nginx-ingress controller + Ingress 资源（见 README 选型），本独立 nginx 不适用。
+services:
+  nginx-edge:
+    image: nginx:alpine
+    container_name: cloud-nginx
+    network_mode: host
+    restart: unless-stopped
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ${CLOUD_LOG_DIR:-/home/zw/cloud-logs}:/tmp/logs
