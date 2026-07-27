@@ -19,7 +19,7 @@
 
 1. 构建并启动控制台容器：`docker compose -f deploy/web-console/docker-compose.yaml up -d`
 2. 浏览器打开 `http://localhost:8787`
-3. **集群**页 → 点【起集群】→ 实时看日志 → 就绪
+3. **集群**页 → 点【启动集群】→ 实时看日志 → 就绪
 4. **访问**页 → 一键 port-forward → 打开网关 / Headlamp
 
 进阶与无控制台的部署方式见 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)，控制台四面板用法见 [docs/WEB_CONSOLE.md](docs/WEB_CONSOLE.md)。

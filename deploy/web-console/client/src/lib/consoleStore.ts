@@ -1,4 +1,4 @@
-// 跨标签页持久化 store：把“起集群 / 跑压测”的表单配置、运行态、日志抽离到模块级，
+// 跨标签页持久化 store：把“启动集群 / 跑压测”的表单配置、运行态、日志抽离到模块级，
 // 避免 shadcn Tabs 切换时卸载组件导致 useState 被重置。日志也持久化，配合后端
 // attachRun 重连可完整回放历史输出。
 import { useEffect, useState } from 'react'

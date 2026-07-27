@@ -37,7 +37,7 @@ const URLS: UrlItem[] = [
   {
     key: 'nacos',
     title: 'Nacos 注册/配置中心',
-    desc: '服务注册与配置中心，起集群后自动转发。',
+    desc: '服务注册与配置中心，启动集群后自动转发。',
     url: 'http://localhost:8848/nacos',
     needsPf: true,
     svc: 'nacos',
@@ -48,7 +48,7 @@ const URLS: UrlItem[] = [
   {
     key: 'zipkin',
     title: 'Zipkin 链路追踪',
-    desc: '调用链追踪，起集群后自动转发。',
+    desc: '调用链追踪，启动集群后自动转发。',
     url: 'http://localhost:9411',
     needsPf: true,
     svc: 'zipkin',
@@ -147,7 +147,7 @@ export function AccessUrlsPanel({ info }: { info: StatusResp | null }) {
     !it.requiresComponent || (components?.[it.requiresComponent] ?? false)
   const enabled = (it: UrlItem) => reachable && deployed(it)
 
-  // 起集群后后端会自动建立 port-forward；用其运行状态覆盖手动 pf 状态，
+  // 启动集群后后端会自动建立 port-forward；用其运行状态覆盖手动 pf 状态，
   // 让自动转发的项直接显示「打开 / 停止转发」，无需手动点击。
   const autoPfByLport = new Set(
     (info?.portForwards || []).filter((p) => p.running).map((p) => p.lport),

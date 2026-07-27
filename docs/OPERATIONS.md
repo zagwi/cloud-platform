@@ -24,7 +24,7 @@ K8s 内可观测性（`21-observability.yaml`）经 Service DNS 抓取，并为 
 - **控制台**：WEB_CONSOLE.md「状态」页 `POST /api/scale`（等价 `scale.sh <x> <N>`）。
 - **kubectl**：`kubectl -n cloud-platform scale deploy/<svc> --replicas=<N>`。
 - **Headlamp**：`Workloads → Deployments → Scale`（控制台独立，不碰副本）。
-- **HPA**：默认不部署（避免与手动 scale 冲突）；需启用起集群加 `--with-governance`（CPU 70% 自动伸缩，min2/max4）。
+- **HPA**：默认不部署（避免与手动 scale 冲突）；需启用启动集群加 `--with-governance`（CPU 70% 自动伸缩，min2/max4）。
 
 ## 3. 防护与治理（运行时操作）
 

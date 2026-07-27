@@ -58,7 +58,7 @@ async function consumeSSE(resp: Response, handlers: SSEHandlers): Promise<void> 
   if (!doneFired) handlers.onDone?.(null)
 }
 
-// POST 流式（起集群/停集群/跑压测）
+// POST 流式（启动集群/停集群/跑压测）
 export function streamPost(url: string, body: unknown, handlers: SSEHandlers): Promise<void> {
   return fetch(url, {
     method: 'POST',
@@ -162,7 +162,7 @@ export interface StatusResp {
   limitrange: K8sItem[]
   // 各可选组件（with-xxx）的实际部署状态，供前端动态增删
   components: ClusterComponents
-  // 起集群后自动建立的 port-forward（running 表示后台转发仍在运行）
+  // 启动集群后自动建立的 port-forward（running 表示后台转发仍在运行）
   portForwards?: PortForwardInfo[]
 }
 

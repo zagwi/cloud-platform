@@ -196,7 +196,7 @@ export function ClusterPanel() {
           <CardTitle>构建镜像</CardTitle>
           <CardDescription>
             等价于 <code className="text-xs">bash build-images.sh</code>，构建 5 个业务镜像（gateway / user / order / consumer / job）。
-            起集群前请确保镜像已就绪（构建策略复用下方「构建策略」）。
+            启动集群前请确保镜像已就绪（构建策略复用下方「构建策略」）。
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -222,10 +222,10 @@ export function ClusterPanel() {
         </CardContent>
       </Card>
 
-      {/* 起集群：配置（输入）→ 操作 → 状态，可选组件作为启动参数并入本卡片 */}
+      {/* 启动集群：配置（输入）→ 操作 → 状态，可选组件作为启动参数并入本卡片 */}
       <Card>
         <CardHeader>
-          <CardTitle>起集群（k3d）</CardTitle>
+          <CardTitle>启动集群（k3d）</CardTitle>
           <CardDescription>
             等价于 <code className="text-xs">bash deploy/kubernetes/start-k3d.sh [flags]</code>，输出实时回传至下方「执行日志」。
           </CardDescription>
@@ -366,7 +366,7 @@ export function ClusterPanel() {
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <Button onClick={start} disabled={run.running}>
-                      {run.running ? '起集群中…' : '启动集群'}
+                      {run.running ? '启动中…' : '启动集群'}
                     </Button>
                   </TooltipTrigger>
                   <TooltipContent>

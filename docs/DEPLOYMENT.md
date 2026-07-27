@@ -4,7 +4,7 @@
 
 | 形态 | 入口 | 适用 |
 |------|------|------|
-| **Web 控制台** | `deploy/web-console`（浏览器可视化） | 推荐，一键起集群 / 看状态 / 压测 / 访问 |
+| **Web 控制台** | `deploy/web-console`（浏览器可视化） | 推荐，一键启动集群 / 看状态 / 压测 / 访问 |
 | Kubernetes (k3d) | `deploy/kubernetes/start-k3d.sh` | 最接近生产的编排，含 HPA / ResourceQuota / LimitRange |
 | Docker Compose | `deploy/docker/`（各栈 `start-docker.sh`） | 本地轻量，中间件/业务/边缘/可观测分栈 |
 
@@ -21,7 +21,7 @@
 
 ## 1. 推荐：Web 控制台部署
 
-见 [WEB_CONSOLE.md](WEB_CONSOLE.md)。流程：起控制台 → 集群页【起集群】→ 状态页看就绪 → 访问页一键转发。
+见 [WEB_CONSOLE.md](WEB_CONSOLE.md)。流程：起控制台 → 集群页【启动集群】→ 状态页看就绪 → 访问页一键转发。
 
 ## 2. Kubernetes (k3d) 部署
 
@@ -36,7 +36,7 @@
 ```bash
 # 构建并导入镜像 + 起 k3d（buildMode=image），按需加组件
 bash deploy/kubernetes/start-k3d.sh --with-k6 --with-webui --with-governance
-# 仅起集群（process 形态，用宿主进程模式，不构建镜像）
+# 仅启动集群（process 形态，用宿主进程模式，不构建镜像）
 bash deploy/kubernetes/start-k3d.sh --with-governance --build-mode process
 
 # 停集群

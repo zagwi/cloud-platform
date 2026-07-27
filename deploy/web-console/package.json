@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Web 控制台：起集群 / 看状态 / 跑压测 / 看结果（shadcn + Express，exec k3d/kubectl/k6 脚本）",
+  "description": "Web 控制台：启动集群 / 看状态 / 跑压测 / 看结果（shadcn + Express，exec k3d/kubectl/k6 脚本）",
   "scripts": {
     "dev": "concurrently -k -n server,web -c blue,green \"npm:dev:server\" \"npm:dev:web\"",
     "dev:server": "nodemon --watch server --ext js,json server/index.js",

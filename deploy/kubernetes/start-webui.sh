@@ -6,7 +6,7 @@
 #   bash deploy/kubernetes/start-webui.sh                 # 部署 Headlamp
 #   bash deploy/kubernetes/start-webui.sh --with-metrics  # 同时部署 metrics-server（资源图表需要）
 #
-# 前置: kubectl 已连 k3d-cloud-platform（start-k3d.sh 已起集群）。
+# 前置: kubectl 已连 k3d-cloud-platform（start-k3d.sh 已启动集群）。
 # 鉴权: Headlamp in-cluster 模式用 ServiceAccount 自动鉴权，打开即管理，无需手动 token。
 # 离线: 默认从官方 URL apply；也可把官方清单缓存为 deploy/kubernetes/25-webui.yaml（脚本优先用本地文件）。
 #       脚本 apply 后会打印实际镜像 tag，供 docker pull + k3d image import 离线导入。

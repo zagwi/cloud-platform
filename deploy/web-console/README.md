@@ -1,7 +1,7 @@
 # Cloud Platform Web 控制台
 
 把 `start-k3d.sh` / `run-loadtest.sh` / `kubectl` 的部署与压测流程做成 **shadcn 风格** 的 Web 控制台：
-**起集群 / 看状态 / 跑压测（含结果） / 访问地址** 四大页签，后端 Node(Express) 真实 `exec` 脚本并 SSE 流式回传输出。
+**启动集群 / 看状态 / 跑压测（含结果） / 访问地址** 四大页签，后端 Node(Express) 真实 `exec` 脚本并 SSE 流式回传输出。
 
 > “跑压测”与“看结果”是同一流程的上下游（跑完即看结果），故合并为一个页签：上半部分配置并运行 `run-loadtest.sh`、实时回传日志，下半部分展示 `results/INDEX.md` 汇总表与逐档日志文件，跑完自动刷新。
 
@@ -59,8 +59,8 @@ npm run build && npm start
 
 | 标签页 | 后端接口 | 等价命令 |
 |---|---|---|
-| 起集群 | `POST /api/cluster/start` (SSE) | `bash deploy/kubernetes/start-k3d.sh [--with-governance ...]` |
-| 起集群(停) | `POST /api/cluster/stop` (SSE) | `bash deploy/kubernetes/stop-k3d.sh` |
+| 启动集群 | `POST /api/cluster/start` (SSE) | `bash deploy/kubernetes/start-k3d.sh [--with-governance ...]` |
+| 启动集群(停) | `POST /api/cluster/stop` (SSE) | `bash deploy/kubernetes/stop-k3d.sh` |
 | 看状态 | `GET /api/status` | `kubectl -n cloud-platform get pods/deployments/hpa/resourcequota/limitrange -o json` |
 | 看状态(扩缩) | `POST /api/scale` | `bash deploy/kubernetes/scale.sh <x> <N> --ns cloud-platform` |
 | 跑压测（含结果） | `POST /api/loadtest/run` (SSE) + `GET /api/results` / `GET /api/results/:file` | `bash test/loadtest/run-loadtest.sh <svc> <replicas...> [--scenario ...]`；结果读 `test/loadtest/results/INDEX.md` + `*.log` |

@@ -82,7 +82,7 @@ export function StatusPanel({ info, onRefresh }: { info: StatusResp | null; onRe
           <CardTitle>集群状态</CardTitle>
         </CardHeader>
         <CardContent className="text-sm text-muted-foreground">
-          {loading ? '加载中…' : '无法连接集群（namespace 未就绪？先到“起集群”拉起）。'}
+          {loading ? '加载中…' : '无法连接集群（namespace 未就绪？先到“启动集群”拉起）。'}
           <div className="mt-3">
             <Button onClick={refresh} disabled={loading}>
               <RefreshCw className="mr-2 h-4 w-4" /> 重试
@@ -97,8 +97,8 @@ export function StatusPanel({ info, onRefresh }: { info: StatusResp | null; onRe
     const tip = !status.clusterReachable
       ? `集群不可达：kubectl 连不上 apiserver（current-context=${status.currentContext || '无'}）。请检查 k3d/kubelet 是否在运行。`
       : !status.k3dExists
-        ? `尚未创建 k3d 集群。请到“起集群”执行 start-k3d.sh。`
-        : `集群在运行（current-context=${status.currentContext}）但命名空间 cloud-platform 未创建。多半是 start-k3d.sh 被中途中断——切页/刷新会断开 SSE，旧后端会直接 SIGTERM 杀掉脚本，导致集群建好但 apply 命名空间那步没跑。请去“起集群”重新执行，并耐心等它完整跑完（含 apply 命名空间 + 5×rollout 等待）。`
+          ? `尚未创建 k3d 集群。请到“启动集群”执行 start-k3d.sh。`
+          : `集群在运行（current-context=${status.currentContext}）但命名空间 cloud-platform 未创建。多半是 start-k3d.sh 被中途中断——切页/刷新会断开 SSE，旧后端会直接 SIGTERM 杀掉脚本，导致集群建好但 apply 命名空间那步没跑。请去“启动集群”重新执行，并耐心等它完整跑完（含 apply 命名空间 + 5×rollout 等待）。`
     return (
       <Card>
         <CardHeader>

@@ -3,7 +3,7 @@
 //
 // 关键设计：脚本进程与 SSE 连接解耦。进程作为“后台任务(runner)”常驻运行，输出缓冲到内存并广播给
 // 所有已连接的 SSE 客户端；浏览器断开(切页/刷新/网络抖动)只移除该客户端，绝不杀进程。只有显式
-// POST /api/abort 才终止。这样起集群(好几分钟)中途断开也不会留下“集群在、命名空间没建”的半残状态。
+// POST /api/abort 才终止。这样启动集群(好几分钟)中途断开也不会留下“集群在、命名空间没建”的半残状态。
 import express from 'express'
 import cors from 'cors'
 import { spawn, execFile } from 'child_process'
@@ -181,7 +181,7 @@ function startRunRoute(req, res, { script, args, env, label, onClose }) {
 
 // ---------------- 路由 ----------------
 
-// 起集群成功后自动为关键 Web 服务建立 port-forward，免去手动逐个转发。
+// 启动集群成功后自动为关键 Web 服务建立 port-forward，免去手动逐个转发。
 const AUTO_PF = [
   { svc: 'nacos', ns: 'cloud-platform', lport: 8848, rport: 8848 },
   { svc: 'zipkin', ns: 'cloud-platform', lport: 9411, rport: 9411 },
@@ -191,7 +191,7 @@ const AUTO_PF = [
 ]
 const PF_SCRIPT = path.join(KDIR, 'port-forward.sh')
 
-// 聚合集群状态；/api/status 与起集群后自动转发共用同一实现，保证状态一致。
+// 聚合集群状态；/api/status 与启动集群后自动转发共用同一实现，保证状态一致。
 async function getStatus(cluster) {
   const ctx = 'k3d-' + cluster
   let currentContext = ''
@@ -264,7 +264,7 @@ async function getStatus(cluster) {
   }
 }
 
-// 起集群成功后，按组件实际部署情况自动建立 port-forward 后台任务。
+// 启动集群成功后，按组件实际部署情况自动建立 port-forward 后台任务。
 async function scheduleAutoPortForwards(cluster) {
   const s = await getStatus(cluster)
   if (!s.clusterReachable) return
@@ -283,7 +283,7 @@ async function scheduleAutoPortForwards(cluster) {
 
 app.get('/api/health', (_req, res) => res.json({ ok: true, root: ROOT, ns: NS }))
 
-// 集群/上下文信息（供“起集群”前预检）
+// 集群/上下文信息（供“启动集群”前预检）
 app.get('/api/cluster/info', async (req, res) => {
   const cluster = String(req.query.cluster || 'cloud-platform')
   const ctx = 'k3d-' + cluster
@@ -326,7 +326,7 @@ app.post('/api/build', (req, res) => {
   })
 })
 
-// 起集群（SSE 流式；进程后台常驻，断开不杀）
+// 启动集群（SSE 流式；进程后台常驻，断开不杀）
 app.post('/api/cluster/start', (req, res) => {
   const { flags = [], agents = 0, buildMode = 'incremental', cluster = 'cloud-platform' } = req.body || {}
   const env = { CLOUD_PLATFORM_ROOT: ROOT, CLUSTER: cluster, AGENTS: String(agents || 0) }
@@ -417,7 +417,7 @@ app.get('/api/run/:id', (req, res) => {
 app.get('/api/run/:id/stream', (req, res) => attachRun(res, req.params.id))
 
 // 聚合状态：区分“集群不可达 / k3d 未建 / 命名空间未建”，便于前端精准提示。
-// 实现见上方 getStatus()（与起集群后自动转发共用）。
+// 实现见上方 getStatus()（与启动集群后自动转发共用）。
 app.get('/api/status', async (req, res) => {
   const cluster = String(req.query.cluster || 'cloud-platform')
   res.json(await getStatus(cluster))
