@@ -20,6 +20,9 @@ spring:
       config:
         namespace: ${NACOS_NAMESPACE:public}
         file-extension: yaml
+        # 开启动态刷新（默认即 true）：Nacos 推送 cloud-gateway.yaml 变更时发布 RefreshEvent，
+        # 触发 @RefreshScope 的 RateLimitSettings 重新绑定。显式写出便于排障。
+        refresh-enabled: true
     gateway:
       discovery:
         locator:
@@ -48,13 +51,9 @@ spring:
               args:
                 name: order-service
                 fallbackUri: forward:/fallback
-            # 路由级限流：每用户/IP 每秒 5 次，突发 10
-            - name: RequestRateLimiter
-              args:
-                redis-rate-limiter.replenishRate: 5
-                redis-rate-limiter.burstCapacity: 10
-                redis-rate-limiter.requestedTokens: 1
-                keyResolver: "#{@remoteAddrKeyResolver}"
+            # 路由级限流（动态开关 / 可配置）：参数来自 RateLimitSettings (gateway.ratelimit.*)
+            # 运行时经 POST /actuator/ratelimit {"enabled":false} 放开，无需重启/重建镜像（见 start-loadtest.sh）
+            - name: RateLimit
       default-filters:
         - AddResponseHeader=X-Gateway, cloud-gateway
   # 网关限流所需 Redis（Reactive 客户端，复用本地 cloud-redis:6379）
@@ -70,6 +69,13 @@ gateway:
     enabled: false
     secret: cloud-platform-secret-key-change-me
     expiration-minutes: 120
+  # 限流动态配置（运行时可改，无需重启 / 不重建镜像）：
+  #   首选 Nacos 配置中心：在 cloud-gateway.yaml 增加 gateway.ratelimit.* 并"发布"即动态生效（权威源）。
+  #   便捷通道：POST /actuator/ratelimit {"enabled":false} 放开（本地/应急，会被 Nacos 推送覆盖）。
+  #   注意：此处**故意不写 gateway.ratelimit.* 字面值**——若本地与 Nacos 同前缀共存，rebind 时
+  #    application.yml 的字面值会优先级胜出，导致 Nacos 推送"看似生效（RefreshEvent 触发）却值不变"。
+  #   默认值（enabled=true / replenishRate=100 / burstCapacity=200 / requestedTokens=1）写在
+  #   RateLimitSettings.java 字段里；Nacos 未配置时回退到这些 Java 字段默认值。
 
 # Resilience4j 熔断配置（网关路由级熔断使用）
 resilience4j:
@@ -95,11 +101,11 @@ management:
       probability: 1.0
   zipkin:
     tracing:
-      endpoint: http://localhost:9411/api/v2/spans
+      endpoint: ${ZIPKIN_ENDPOINT:http://localhost:9411/api/v2/spans}
   endpoints:
     web:
       exposure:
-        include: health,info,gateway,prometheus
+        include: health,info,gateway,prometheus,ratelimit
   endpoint:
     health:
       probes:
