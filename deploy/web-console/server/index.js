@@ -90,7 +90,7 @@ function sendSSE(res) {
   res.write('retry: 3000\n\n')
 }
 
-function spawnRun({ script, args, env, label }) {
+function spawnRun({ script, args, env, label, onClose }) {
   const id = `r${++runSeq}`
   const childEnv = { ...process.env, ...(env || {}) }
   // detached:true 让 bash 成为新的进程组组长，abort 时可对整个组发信号，
@@ -125,6 +125,7 @@ function spawnRun({ script, args, env, label }) {
     rec.done = true
     rec.exitCode = code ?? null
     broadcast('done', { exitCode: rec.exitCode, id })
+    if (onClose) onClose(code ?? null)
   })
 
   // 仅保留最近 20 个任务，避免内存无限增长（旧任务早已 detached）
@@ -165,8 +166,8 @@ function attachRun(res, id) {
   })
 }
 
-function startRunRoute(req, res, { script, args, env, label }) {
-  const rec = spawnRun({ script, args, env, label })
+function startRunRoute(req, res, { script, args, env, label, onClose }) {
+  const rec = spawnRun({ script, args, env, label, onClose })
   sendSSE(res)
   writeSSE(res, 'meta', { id: rec.id, label: rec.label })
   rec.clients.add(res)
@@ -179,6 +180,106 @@ function startRunRoute(req, res, { script, args, env, label }) {
 }
 
 // ---------------- 路由 ----------------
+
+// 起集群成功后自动为关键 Web 服务建立 port-forward，免去手动逐个转发。
+const AUTO_PF = [
+  { svc: 'nacos', ns: 'cloud-platform', lport: 8848, rport: 8848 },
+  { svc: 'zipkin', ns: 'cloud-platform', lport: 9411, rport: 9411 },
+  { svc: 'headlamp', ns: 'headlamp', lport: 8080, rport: 80, requiresComponent: 'webui' },
+  { svc: 'grafana', ns: 'cloud-platform', lport: 3000, rport: 3000, requiresComponent: 'governance' },
+  { svc: 'prometheus', ns: 'cloud-platform', lport: 9090, rport: 9090, requiresComponent: 'governance' },
+]
+const PF_SCRIPT = path.join(KDIR, 'port-forward.sh')
+
+// 聚合集群状态；/api/status 与起集群后自动转发共用同一实现，保证状态一致。
+async function getStatus(cluster) {
+  const ctx = 'k3d-' + cluster
+  let currentContext = ''
+  try {
+    currentContext = (await execFileP('kubectl', ['config', 'current-context'], { cwd: ROOT, env: process.env })).stdout.trim()
+  } catch { /* noop */ }
+
+  let k3dList = ''
+  try {
+    k3dList = (await execFileP('k3d', ['cluster', 'list'], { cwd: ROOT, env: process.env })).stdout
+  } catch { /* noop */ }
+  const k3dExists = k3dClusterExists(k3dList, cluster)
+
+  const nodes = await kubectlReachable(['get', 'nodes'], ctx)
+  const clusterReachable = !!nodes
+
+  if (!clusterReachable) {
+    return {
+      clusterReachable: false,
+      currentContext,
+      k3dExists,
+      nsExists: false,
+      pods: [],
+      deployments: [],
+      hpa: [],
+      resourcequota: [],
+      limitrange: [],
+      components: { k6: false, k6Operator: false, webui: false, governance: false },
+      portForwards: [],
+    }
+  }
+
+  const [pods, deps, hpa, rq, lr, nsOK, compK6, compK6Op, compWebui] = await Promise.all([
+    kubectl(['get', 'pods', '-n', NS], { context: ctx }),
+    kubectl(['get', 'deployments', '-n', NS], { context: ctx }),
+    kubectl(['get', 'hpa', '-n', NS], { context: ctx }),
+    kubectl(['get', 'resourcequota', '-n', NS], { context: ctx }),
+    kubectl(['get', 'limitrange', '-n', NS], { context: ctx }),
+    kubectl(['get', 'ns', NS], { context: ctx }),
+    kubectlExists(['-n', NS, 'get', 'job', 'k6-loadtest', '-o', 'name'], ctx),
+    kubectlExists(['get', 'crd', 'testruns.k6.io', '-o', 'name'], ctx),
+    kubectlExists(['-n', 'headlamp', 'get', 'deploy', 'headlamp', '-o', 'name'], ctx),
+  ])
+  const components = {
+    k6: compK6,
+    k6Operator: compK6Op,
+    webui: compWebui,
+    governance: (rq?.items?.length || 0) > 0,
+  }
+  // 已自动建立的 port-forward：根据后台 runner 是否仍在运行判定。
+  const portForwards = AUTO_PF
+    .filter((it) => !it.requiresComponent || components[it.requiresComponent])
+    .map((it) => {
+      const label = `pf:${it.lport}`
+      const running = [...runners.values()].some((r) => r.label === label && !r.done)
+      return { svc: it.svc, ns: it.ns, lport: it.lport, rport: it.rport, running }
+    })
+  return {
+    clusterReachable: true,
+    currentContext,
+    k3dExists,
+    nsExists: !!nsOK,
+    pods: pods?.items || [],
+    deployments: deps?.items || [],
+    hpa: hpa?.items || [],
+    resourcequota: rq?.items || [],
+    limitrange: lr?.items || [],
+    components,
+    portForwards,
+  }
+}
+
+// 起集群成功后，按组件实际部署情况自动建立 port-forward 后台任务。
+async function scheduleAutoPortForwards(cluster) {
+  const s = await getStatus(cluster)
+  if (!s.clusterReachable) return
+  for (const it of AUTO_PF) {
+    if (it.requiresComponent && !s.components[it.requiresComponent]) continue
+    const label = `pf:${it.lport}`
+    if ([...runners.values()].some((r) => r.label === label && !r.done)) continue
+    spawnRun({
+      script: PF_SCRIPT,
+      args: [it.ns, it.svc, String(it.lport), String(it.rport)],
+      env: { CLOUD_PLATFORM_ROOT: ROOT, CLUSTER: cluster },
+      label,
+    })
+  }
+}
 
 app.get('/api/health', (_req, res) => res.json({ ok: true, root: ROOT, ns: NS }))
 
@@ -211,6 +312,20 @@ app.get('/api/cluster/info', async (req, res) => {
   })
 })
 
+// 构建业务镜像（SSE 流式；委托 build-images.sh，控制逻辑只在 sh 内）
+// body: { buildMode?: 'rebuild'|'skip'|'incremental', version?: string }
+app.post('/api/build', (req, res) => {
+  const { buildMode = 'incremental', version } = req.body || {}
+  const env = { CLOUD_PLATFORM_ROOT: ROOT, BUILD_MODE: buildMode }
+  if (version) env.VERSION = String(version)
+  startRunRoute(req, res, {
+    script: path.join(ROOT, 'build-images.sh'),
+    args: [],
+    env,
+    label: 'build',
+  })
+})
+
 // 起集群（SSE 流式；进程后台常驻，断开不杀）
 app.post('/api/cluster/start', (req, res) => {
   const { flags = [], agents = 0, buildMode = 'incremental', cluster = 'cloud-platform' } = req.body || {}
@@ -221,6 +336,7 @@ app.post('/api/cluster/start', (req, res) => {
     args: flags,
     env,
     label: 'cluster:start',
+    onClose: (code) => { if (code === 0) scheduleAutoPortForwards(cluster) },
   })
 })
 
@@ -232,6 +348,12 @@ app.post('/api/cluster/stop', (req, res) => {
     args: [],
     env: { CLUSTER: cluster },
     label: 'cluster:stop',
+    onClose: () => {
+      // 停集群后 port-forward 失效，回收对应后台任务，释放宿主机端口
+      for (const rec of runners.values()) {
+        if (rec.label.startsWith('pf:') && !rec.done) killRun(rec)
+      }
+    },
   })
 })
 
@@ -295,68 +417,10 @@ app.get('/api/run/:id', (req, res) => {
 app.get('/api/run/:id/stream', (req, res) => attachRun(res, req.params.id))
 
 // 聚合状态：区分“集群不可达 / k3d 未建 / 命名空间未建”，便于前端精准提示。
+// 实现见上方 getStatus()（与起集群后自动转发共用）。
 app.get('/api/status', async (req, res) => {
   const cluster = String(req.query.cluster || 'cloud-platform')
-  const ctx = 'k3d-' + cluster
-  let currentContext = ''
-  try {
-    currentContext = (await execFileP('kubectl', ['config', 'current-context'], { cwd: ROOT, env: process.env })).stdout.trim()
-  } catch { /* noop */ }
-
-  let k3dList = ''
-  try {
-    k3dList = (await execFileP('k3d', ['cluster', 'list'], { cwd: ROOT, env: process.env })).stdout
-  } catch { /* noop */ }
-  const k3dExists = k3dClusterExists(k3dList, cluster)
-
-  // 集群是否可达：用 get nodes 探测 apiserver（锁定 k3d context + 重试，避免开机瞬间误报不可达）
-  const nodes = await kubectlReachable(['get', 'nodes'], ctx)
-  const clusterReachable = !!nodes
-
-  if (!clusterReachable) {
-    return res.json({
-      clusterReachable: false,
-      currentContext,
-      k3dExists,
-      nsExists: false,
-      pods: [],
-      deployments: [],
-      hpa: [],
-      resourcequota: [],
-      limitrange: [],
-      components: { k6: false, k6Operator: false, webui: false, governance: false },
-    })
-  }
-
-  const [pods, deps, hpa, rq, lr, nsOK, compK6, compK6Op, compWebui] = await Promise.all([
-    kubectl(['get', 'pods', '-n', NS], { context: ctx }),
-    kubectl(['get', 'deployments', '-n', NS], { context: ctx }),
-    kubectl(['get', 'hpa', '-n', NS], { context: ctx }),
-    kubectl(['get', 'resourcequota', '-n', NS], { context: ctx }),
-    kubectl(['get', 'limitrange', '-n', NS], { context: ctx }),
-    kubectl(['get', 'ns', NS], { context: ctx }),
-    kubectlExists(['-n', NS, 'get', 'job', 'k6-loadtest', '-o', 'name'], ctx),
-    kubectlExists(['get', 'crd', 'testruns.k6.io', '-o', 'name'], ctx),
-    kubectlExists(['-n', 'headlamp', 'get', 'deploy', 'headlamp', '-o', 'name'], ctx),
-  ])
-  res.json({
-    clusterReachable: true,
-    currentContext,
-    k3dExists,
-    nsExists: !!nsOK,
-    pods: pods?.items || [],
-    deployments: deps?.items || [],
-    hpa: hpa?.items || [],
-    resourcequota: rq?.items || [],
-    limitrange: lr?.items || [],
-    components: {
-      k6: compK6,
-      k6Operator: compK6Op,
-      webui: compWebui,
-      // 治理层以 ResourceQuota 是否创建为标志（仅 --with-governance 会部署）
-      governance: (rq?.items?.length || 0) > 0,
-    },
-  })
+  res.json(await getStatus(cluster))
 })
 
 // 手动扩/缩副本（让“跑压测”在指定副本数下可行；run-loadtest 仅测量不扩容）

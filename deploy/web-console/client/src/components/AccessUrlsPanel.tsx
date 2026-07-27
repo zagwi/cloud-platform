@@ -35,6 +35,28 @@ const URLS: UrlItem[] = [
     rport: 30080,
   },
   {
+    key: 'nacos',
+    title: 'Nacos 注册/配置中心',
+    desc: '服务注册与配置中心，起集群后自动转发。',
+    url: 'http://localhost:8848/nacos',
+    needsPf: true,
+    svc: 'nacos',
+    ns: 'cloud-platform',
+    lport: 8848,
+    rport: 8848,
+  },
+  {
+    key: 'zipkin',
+    title: 'Zipkin 链路追踪',
+    desc: '调用链追踪，起集群后自动转发。',
+    url: 'http://localhost:9411',
+    needsPf: true,
+    svc: 'zipkin',
+    ns: 'cloud-platform',
+    lport: 9411,
+    rport: 9411,
+  },
+  {
     key: 'webui',
     title: 'Headlamp Web 控制台',
     desc: 'Kubernetes 可视化面板（with-webui）。',
@@ -125,6 +147,14 @@ export function AccessUrlsPanel({ info }: { info: StatusResp | null }) {
     !it.requiresComponent || (components?.[it.requiresComponent] ?? false)
   const enabled = (it: UrlItem) => reachable && deployed(it)
 
+  // 起集群后后端会自动建立 port-forward；用其运行状态覆盖手动 pf 状态，
+  // 让自动转发的项直接显示「打开 / 停止转发」，无需手动点击。
+  const autoPfByLport = new Set(
+    (info?.portForwards || []).filter((p) => p.running).map((p) => p.lport),
+  )
+  const effectiveState = (it: UrlItem): 'starting' | 'running' | undefined =>
+    pf[it.key] ?? (it.needsPf && autoPfByLport.has(it.lport) ? 'running' : undefined)
+
   const startPf = (it: UrlItem) => {
     if (it.noteOnly || !it.svc) return
     setPf((s) => ({ ...s, [it.key]: 'starting' }))
@@ -143,7 +173,7 @@ export function AccessUrlsPanel({ info }: { info: StatusResp | null }) {
 
   const open = (it: UrlItem) => {
     if (it.noteOnly || !it.url) return
-    if (it.needsPf && pf[it.key] !== 'running') {
+    if (it.needsPf && effectiveState(it) !== 'running') {
       startPf(it)
       // 给端口转发一点时间，然后尝试打开
       setTimeout(() => window.open(it.url, '_blank'), 1500)
@@ -171,7 +201,7 @@ export function AccessUrlsPanel({ info }: { info: StatusResp | null }) {
       {URLS.map((it) => {
         const isDeployed = deployed(it)
         const isEnabled = enabled(it)
-        const state = pf[it.key]
+        const state = effectiveState(it)
         return (
           <Card key={it.key}>
             <CardHeader>

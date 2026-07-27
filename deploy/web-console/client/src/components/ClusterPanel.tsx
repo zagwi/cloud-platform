@@ -54,6 +54,7 @@ export function ClusterPanel() {
   const [confirmStop, setConfirmStop] = useState(false)
   const [components, setComponents] = useState<ClusterComponents | null>(null)
   const run = useRunState(RUN_KEY)
+  const build = useRunState('buildRunId')
 
   // 拉取各可选组件实际部署状态（供“可选组件”区显示开关）
   const refreshComponents = async () => {
@@ -134,6 +135,22 @@ export function ClusterPanel() {
     )
   }
 
+  const startBuild = () => {
+    if (build.running) return
+    build.setRunning(true)
+    build.setExitCode(null)
+    build.setLines([])
+    api.build(
+      { buildMode },
+      {
+        onMeta: (id) => build.setRunId(id),
+        onLog: (line, stream) => build.setLines((prev) => [...prev, { line, stream }]),
+        onDone: (code) => build.finishRun(code),
+        onError: (m) => run.setLines((prev) => [...prev, { line: `构建失败: ${m}`, stream: 'stderr' }]),
+      },
+    )
+  }
+
   const stop = () => {
     run.setLines([])
     api.stopCluster(cluster, {
@@ -173,6 +190,38 @@ export function ClusterPanel() {
 
   return (
     <div className="space-y-4">
+      {/* 构建镜像：部署链路第一步，等价于 bash build-images.sh */}
+      <Card>
+        <CardHeader>
+          <CardTitle>构建镜像</CardTitle>
+          <CardDescription>
+            等价于 <code className="text-xs">bash build-images.sh</code>，构建 5 个业务镜像（gateway / user / order / consumer / job）。
+            起集群前请确保镜像已就绪（构建策略复用下方「构建策略」）。
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button onClick={startBuild} disabled={build.running || run.running}>
+              {build.running ? '构建中…' : '构建镜像'}
+            </Button>
+            {build.running && build.runId && (
+              <Button variant="outline" size="sm" onClick={() => api.abortRun(build.runId!)}>
+                中止
+              </Button>
+            )}
+            {!build.running && build.exitCode != null && (
+              <span className={`text-xs ${build.exitCode === 0 ? 'text-green-600' : 'text-red-600'}`}>
+                上次退出码 {build.exitCode}
+              </span>
+            )}
+          </div>
+          <LogView
+            lines={build.lines.map((l) => ({ stream: l.stream, line: l.line }))}
+            className="h-48"
+          />
+        </CardContent>
+      </Card>
+
       {/* 起集群：配置（输入）→ 操作 → 状态，可选组件作为启动参数并入本卡片 */}
       <Card>
         <CardHeader>

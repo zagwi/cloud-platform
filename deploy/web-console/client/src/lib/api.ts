@@ -101,6 +101,11 @@ export const api = {
     },
     handlers: SSEHandlers,
   ) => streamPost('/api/cluster/start', opts, handlers),
+  // 构建业务镜像（委托 build-images.sh）
+  build: (
+    opts: { buildMode?: 'incremental' | 'rebuild' | 'skip'; version?: string },
+    handlers: SSEHandlers,
+  ) => streamPost('/api/build', opts, handlers),
   stopCluster: (cluster: string, handlers: SSEHandlers) =>
     streamPost('/api/cluster/stop', { cluster }, handlers),
   // 运行中集群单独增删可选组件（add/remove + with-<component>）
@@ -157,6 +162,16 @@ export interface StatusResp {
   limitrange: K8sItem[]
   // 各可选组件（with-xxx）的实际部署状态，供前端动态增删
   components: ClusterComponents
+  // 起集群后自动建立的 port-forward（running 表示后台转发仍在运行）
+  portForwards?: PortForwardInfo[]
+}
+
+export interface PortForwardInfo {
+  svc: string
+  ns: string
+  lport: number
+  rport: number
+  running: boolean
 }
 
 export interface ClusterComponents {
